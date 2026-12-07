@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Ground: learn SQL by playing</title>
+  <link rel="stylesheet" href="app/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" data-nav="map"><span class="logo">◆</span> SQL&nbsp;Ground</div>
+    <nav>
+      <button data-nav="map">🗺️ Map</button>
+      <button data-nav="sandbox">🧪 Sandbox</button>
+      <button id="practiceBtn" title="Random challenge from what you've unlocked">🎲 Practice</button>
+      <button id="schemaBtn">📚 Schema</button>
+    </nav>
+    <div class="stats">
+      <span id="streak" title="Days in a row with at least one solve">🔥 0</span>
+      <div class="rank">
+        <div class="rank-name" id="rankName">Rookie</div>
+        <div class="xpbar"><div id="xpFill"></div></div>
+        <div class="xp-text" id="xpText">0 XP</div>
+      </div>
+    </div>
+  </header>
+
+  <main id="view"><div class="loading">Loading the database engine…</div></main>
+
+  <aside id="schema" class="drawer hidden">
+    <div class="drawer-head"><b>ShopVerse database</b><button id="schemaClose">✕</button></div>
+    <div id="schemaBody"></div>
+  </aside>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app/vendor/sql-wasm.js"></script>
+  <script src="app/vendor/sql-wasm-binary.js"></script>
+  <script src="app/data.js"></script>
+  <script src="app/checker.js"></script>
+  <script src="app/worlds.js"></script>
+  <script src="app/worlds/w00-intro.js"></script>
+  <script src="app/worlds/w01-select.js"></script>
+  <script src="app/worlds/w02-where.js"></script>
+  <script src="app/worlds/w03-order.js"></script>
+  <script src="app/worlds/w04-functions.js"></script>
+  <script src="app/worlds/w05-aggregate.js"></script>
+  <script src="app/worlds/w06-joins.js"></script>
+  <script src="app/worlds/w07-subqueries.js"></script>
+  <script src="app/worlds/w08-sets.js"></script>
+  <script src="app/worlds/w09-cte.js"></script>
+  <script src="app/worlds/w10-window.js"></script>
+  <script src="app/worlds/w11-ddl-dml.js"></script>
+  <script src="app/worlds/w12-boss.js"></script>
+  <script src="app/app.js"></script>
+</body>
+</html>

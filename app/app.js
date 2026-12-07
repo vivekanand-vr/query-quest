@@ -1,0 +1,507 @@
+/* SQL Ground: game logic. Plain JS, no build step. */
+(async function () {
+  const $ = (s, el = document) => el.querySelector(s);
+  const view = $("#view");
+  const WORLDS = SQLG.worlds;
+  const XP = { 1: 10, 2: 20, 3: 35, 4: 60 };
+  const DIFF = { 1: "Easy", 2: "Medium", 3: "Hard", 4: "Boss" };
+  const UNLOCK_RATIO = 0.6;
+  const STORE = "sqlground.v1";
+
+  // ------------------------------------------------------------------ engine
+  let SQL, baseBytes, sandboxDb;
+  try {
+    const bin = Uint8Array.from(atob(window.SQL_WASM_B64), (c) => c.charCodeAt(0));
+    SQL = await initSqlJs({ wasmBinary: bin });
+    const base = new SQL.Database();
+    base.exec(window.SEED_SQL);
+    baseBytes = base.export();
+    base.close();
+    sandboxDb = freshDb();
+  } catch (e) {
+    view.innerHTML = `<div class="card feedback err">Could not start the SQL engine: ${esc(e.message)}</div>`;
+    return;
+  }
+  function freshDb() { return new SQL.Database(baseBytes); }
+
+  // ------------------------------------------------------------------- state
+  const state = Object.assign(
+    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "" },
+    JSON.parse(localStorage.getItem(STORE) || "{}")
+  );
+  const save = () => localStorage.setItem(STORE, JSON.stringify(state));
+
+  const allChallenges = WORLDS.flatMap((w) => w.challenges.map((c) => ((c.world = w), c)));
+  const byId = Object.fromEntries(allChallenges.map((c) => [c.id, c]));
+  const totalXP = allChallenges.reduce((s, c) => s + XP[c.difficulty], 0);
+  const RANKS = [
+    [0, "Rookie"], [0.04, "Query Cadet"], [0.12, "Data Explorer"], [0.24, "Filter Fighter"],
+    [0.36, "Aggregation Ace"], [0.5, "Join Ninja"], [0.62, "Subquery Sage"], [0.75, "Window Wizard"],
+    [0.9, "SQL Grandmaster"],
+  ];
+
+  const xpNow = () => Object.values(state.solved).reduce((s, v) => s + (v.xp || 0), 0);
+  const solvedIn = (w) => w.challenges.filter((c) => state.solved[c.id]).length;
+  function isUnlocked(w) {
+    const i = WORLDS.indexOf(w);
+    if (i <= 0 || state.unlockAll) return true;
+    const prev = WORLDS[i - 1];
+    return solvedIn(prev) >= Math.ceil(prev.challenges.length * UNLOCK_RATIO);
+  }
+  function streak() {
+    const days = new Set(state.days);
+    let n = 0;
+    const d = new Date();
+    if (!days.has(dayStr(d))) d.setDate(d.getDate() - 1); // today not played yet: streak still alive
+    while (days.has(dayStr(d))) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+  function dayStr(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+
+  function renderStats() {
+    const xp = xpNow();
+    const frac = xp / totalXP;
+    let idx = 0;
+    RANKS.forEach((r, i) => { if (frac >= r[0]) idx = i; });
+    const next = RANKS[idx + 1];
+    const lo = RANKS[idx][0] * totalXP, hi = next ? next[0] * totalXP : totalXP;
+    $("#rankName").textContent = `${RANKS[idx][1]}${next ? "" : " 👑"}`;
+    $("#xpFill").style.width = Math.min(100, ((xp - lo) / Math.max(1, hi - lo)) * 100) + "%";
+    $("#xpText").textContent = next ? `${xp} XP · ${Math.ceil(hi - xp)} to ${next[1]}` : `${xp} / ${totalXP} XP`;
+    $("#streak").textContent = "🔥 " + streak();
+  }
+
+  // ------------------------------------------------------------- utilities
+  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+  const KW = new Set(("select from where and or not in is null like between as distinct order by asc desc limit offset group having " +
+    "join inner left right full outer cross on using union all intersect except with recursive case when then else end " +
+    "insert into values update set delete create table view index drop alter add column primary key foreign references " +
+    "unique check default constraint begin commit rollback transaction exists over partition rows range preceding following " +
+    "current row unbounded filter window if replace conflict do nothing natural collate nocase autoincrement integer text real " +
+    "blob numeric explain query plan rename to savepoint release trigger after before for each true false escape glob nulls first last returning").split(" "));
+  const FN = new Set(("count sum avg min max round abs upper lower length trim ltrim rtrim substr substring replace instr coalesce ifnull " +
+    "nullif cast date time datetime julianday strftime unixepoch iif printf format typeof random row_number rank dense_rank " +
+    "ntile lag lead first_value last_value nth_value percent_rank cume_dist group_concat string_agg total char unicode hex " +
+    "json_extract json_object json_array json_group_array json_each sign ceil ceiling floor sqrt power pow mod concat concat_ws").split(" "));
+  function highlight(sql) {
+    const re = /(--[^\n]*)|('(?:[^']|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)|([\s\S])/g;
+    let out = "", m;
+    while ((m = re.exec(sql))) {
+      if (m[1]) out += `<span class="tok-cmt">${esc(m[1])}</span>`;
+      else if (m[2]) out += `<span class="tok-str">${esc(m[2])}</span>`;
+      else if (m[3]) out += `<span class="tok-num">${m[3]}</span>`;
+      else if (m[4]) {
+        const lw = m[4].toLowerCase();
+        const nextCh = sql[re.lastIndex] === "(";
+        if (FN.has(lw) && nextCh) out += `<span class="tok-fn">${esc(m[4])}</span>`;
+        else if (KW.has(lw)) out += `<span class="tok-kw">${esc(m[4])}</span>`;
+        else out += esc(m[4]);
+      } else out += esc(m[5]);
+    }
+    return out;
+  }
+  const dedent = (s) => {
+    const lines = String(s).replace(/^\n+|\s+$/g, "").split("\n");
+    const ind = Math.min(...lines.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+    return lines.map((l) => l.slice(ind)).join("\n");
+  };
+
+  function tableHTML(res, max = 300) {
+    if (!res) return `<div class="result-meta">Statement executed. It returned no table.</div>`;
+    const rows = res.values.slice(0, max);
+    let h = `<div class="result-meta">${res.values.length} row${res.values.length === 1 ? "" : "s"} · ${res.columns.length} column${res.columns.length === 1 ? "" : "s"}${res.values.length > max ? ` (showing first ${max})` : ""}</div>`;
+    h += `<div class="table-wrap"><table class="result"><thead><tr>${res.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>`;
+    for (const r of rows)
+      h += "<tr>" + r.map((v) => v === null ? `<td class="null">NULL</td>` : typeof v === "number" ? `<td class="num">${esc(+v.toFixed(6))}</td>` : `<td title="${esc(v)}">${esc(v)}</td>`).join("") + "</tr>";
+    if (!rows.length) h += `<tr><td class="null" colspan="${res.columns.length}">(no rows)</td></tr>`;
+    return h + "</tbody></table></div>";
+  }
+
+  function toast(msg, ms = 2600) {
+    const t = $("#toast");
+    t.innerHTML = msg;
+    t.classList.remove("hidden");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.add("hidden"), ms);
+  }
+  function celebrate() {
+    const colors = ["#7c8cff", "#38d9a9", "#ffc94d", "#ff6b81", "#c792ea"];
+    for (let i = 0; i < 46; i++) {
+      const s = document.createElement("div");
+      s.className = "spark";
+      s.style.left = innerWidth / 2 + "px";
+      s.style.top = innerHeight / 2.4 + "px";
+      s.style.background = colors[i % colors.length];
+      s.style.setProperty("--dx", (Math.random() - 0.5) * 700 + "px");
+      s.style.setProperty("--dy", (Math.random() - 0.3) * 500 + "px");
+      document.body.appendChild(s);
+      setTimeout(() => s.remove(), 1400);
+    }
+  }
+
+  // Editor behaviour: Tab indents, Ctrl+Enter runs, Ctrl+/ comments lines.
+  function wireEditor(ta, onRun, onChange) {
+    ta.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); onRun(); }
+      else if (e.key === "Tab") {
+        e.preventDefault();
+        ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end");
+        onChange && onChange();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        const v = ta.value;
+        const s = v.lastIndexOf("\n", ta.selectionStart - 1) + 1;
+        let en = v.indexOf("\n", ta.selectionEnd); if (en < 0) en = v.length;
+        const lines = v.slice(s, en).split("\n");
+        const all = lines.every((l) => l.startsWith("-- "));
+        const nl = lines.map((l) => (all ? l.slice(3) : "-- " + l)).join("\n");
+        ta.setRangeText(nl, s, en, "select");
+        onChange && onChange();
+      }
+    });
+    if (onChange) ta.addEventListener("input", onChange);
+  }
+
+  // Run a challenge's SQL in a fresh copy of the database.
+  function execFor(ch, sql) {
+    const db = freshDb();
+    try {
+      if (ch.setup) db.exec(ch.setup);
+      const r = Checker.runAll(db, sql);
+      if (ch.check) return { result: Checker.runAll(db, ch.check).result, own: r.result, statements: r.statements };
+      return r;
+    } finally { db.close(); }
+  }
+  const expectedCache = {};
+  function expectedFor(ch) {
+    if (!expectedCache[ch.id]) expectedCache[ch.id] = execFor(ch, ch.solutions[0].sql).result;
+    return expectedCache[ch.id];
+  }
+
+  // Lessons: give every <pre class="sql"> a Run button with an inline result.
+  function enhanceCode(root) {
+    root.querySelectorAll("pre.sql").forEach((pre) => {
+      const code = dedent(pre.textContent);
+      pre.innerHTML = highlight(code);
+      if (pre.classList.contains("norun")) return;
+      const b = document.createElement("button");
+      b.className = "try";
+      b.textContent = "▶ Run";
+      b.onclick = () => {
+        let out = pre.nextElementSibling;
+        if (!out || !out.classList.contains("inline-result")) {
+          out = document.createElement("div");
+          out.className = "inline-result";
+          pre.after(out);
+        } else if (out.innerHTML) { out.innerHTML = ""; return; }
+        const db = freshDb();
+        try { out.innerHTML = tableHTML(Checker.runAll(db, code).result, 50); }
+        catch (e) { out.innerHTML = `<div class="feedback err">${esc(e.message)}</div>`; }
+        finally { db.close(); }
+      };
+      pre.appendChild(b);
+    });
+  }
+
+  // ------------------------------------------------------------------ views
+  function renderMap() {
+    const solvedTotal = Object.keys(state.solved).length;
+    let h = `<div class="hero"><div><h1>Welcome to SQL Ground</h1>
+      <p>You are the new data analyst at <b>ShopVerse</b>, an online store. Clear the worlds in order. Each one teaches a group of SQL keywords.
+      Solve ${Math.round(UNLOCK_RATIO * 100)}% of a world to unlock the next.</p></div>
+      <div class="mono" style="color:var(--muted)">${solvedTotal}/${allChallenges.length} challenges · ${xpNow()}/${totalXP} XP</div></div>
+      <div class="worlds">`;
+    for (const w of WORLDS) {
+      const n = solvedIn(w), t = w.challenges.length, un = isUnlocked(w);
+      h += `<div class="world-card ${un ? "" : "locked"} ${n === t && t ? "done" : ""}" data-world="${w.id}">
+        <span class="icon">${w.icon}</span><div class="num">World ${w.id}</div><h3>${esc(w.title)}</h3>
+        <div class="tag">${esc(w.tagline)}</div>
+        <div class="kws">${(w.keywords || []).slice(0, 12).map((k) => `<span>${esc(k)}</span>`).join("")}</div>
+        <div class="progress"><div style="width:${t ? (n / t) * 100 : 0}%"></div></div>
+        <div class="meta"><span>${n}/${t} solved</span><span>${w.challenges.reduce((s, c) => s + XP[c.difficulty], 0)} XP</span></div>
+        ${un ? "" : `<div class="lockmsg">🔒</div>`}</div>`;
+    }
+    h += `</div><div class="settings">
+      <label><input type="checkbox" id="unlockAll" ${state.unlockAll ? "checked" : ""}> Unlock all worlds (if you already know the basics)</label>
+      <button class="ghost" id="exportBtn">💾 Export progress</button>
+      <button class="ghost" id="importBtn">📂 Import progress</button>
+      <button class="ghost" id="resetBtn">🗑️ Reset progress</button></div>`;
+    view.innerHTML = h;
+    view.querySelectorAll(".world-card").forEach((el) =>
+      el.addEventListener("click", () => {
+        const w = WORLDS.find((x) => x.id == el.dataset.world);
+        if (!isUnlocked(w)) return toast("🔒 Solve more of the previous world to unlock this one");
+        location.hash = `#/w/${w.id}`;
+      }));
+    $("#unlockAll").onchange = (e) => { state.unlockAll = e.target.checked; save(); renderMap(); };
+    $("#resetBtn").onclick = () => {
+      if (confirm("Erase ALL progress, XP and saved drafts?")) { localStorage.removeItem(STORE); location.reload(); }
+    };
+    $("#exportBtn").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
+      a.download = "sql-ground-progress.json";
+      a.click();
+    };
+    $("#importBtn").onclick = () => {
+      const inp = document.createElement("input");
+      inp.type = "file"; inp.accept = ".json";
+      inp.onchange = async () => {
+        try { Object.assign(state, JSON.parse(await inp.files[0].text())); save(); location.reload(); }
+        catch { toast("That file is not a progress export"); }
+      };
+      inp.click();
+    };
+  }
+
+  function sidebarHTML(w, activeId) {
+    let h = `<h3>${w.icon} ${esc(w.title)}</h3>
+      <div class="ch-item ${activeId === "lesson" ? "active" : ""}" data-go="#/w/${w.id}/lesson"><span class="st">📖</span><span class="t">Lesson</span></div>`;
+    w.challenges.forEach((c, i) => {
+      const st = state.solved[c.id] ? "✅" : state.revealed[c.id] ? "👁️" : "⬜";
+      h += `<div class="ch-item ${activeId === c.id ? "active" : ""}" data-go="#/w/${w.id}/c/${c.id}">
+        <span class="st">${st}</span><span class="t">${i + 1}. ${esc(c.title)}</span><span class="diff d${c.difficulty}">${DIFF[c.difficulty]}</span></div>`;
+    });
+    const i = WORLDS.indexOf(w);
+    if (WORLDS[i + 1]) h += `<div class="ch-item" data-go="#/w/${WORLDS[i + 1].id}"><span class="st">➡️</span><span class="t">Next world</span></div>`;
+    return h;
+  }
+  function wireSidebar() {
+    view.querySelectorAll("[data-go]").forEach((el) => (el.onclick = () => {
+      const m = el.dataset.go.match(/^#\/w\/(\d+)$/);
+      if (m && !isUnlocked(WORLDS.find((x) => x.id == m[1]))) return toast("🔒 Solve more challenges here first");
+      location.hash = el.dataset.go;
+    }));
+  }
+
+  function renderLesson(w) {
+    view.innerHTML = `<div class="world-layout"><aside class="sidebar">${sidebarHTML(w, "lesson")}</aside>
+      <section><div class="card lesson"><div class="num" style="color:var(--muted)">WORLD ${w.id} · LESSON</div>
+      <h1 style="margin-top:2px">${w.icon} ${esc(w.title)}</h1>${w.lesson}
+      <div class="actions" style="margin-top:20px">${w.challenges[0] ? `<button class="primary" id="startBtn">Start the challenges →</button>` : ""}</div>
+      </div></section></div>`;
+    wireSidebar();
+    enhanceCode(view);
+    const sb = $("#startBtn");
+    if (sb) sb.onclick = () => (location.hash = `#/w/${w.id}/c/${(w.challenges.find((c) => !state.solved[c.id]) || w.challenges[0]).id}`);
+  }
+
+  function renderChallenge(w, ch) {
+    const idx = w.challenges.indexOf(ch);
+    const hints = [].concat(ch.hint || []);
+    const solved = !!state.solved[ch.id];
+    view.innerHTML = `<div class="world-layout"><aside class="sidebar">${sidebarHTML(w, ch.id)}</aside><section>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+          <div class="num" style="color:var(--muted)">WORLD ${w.id} · CHALLENGE ${idx + 1}/${w.challenges.length}</div>
+          <span class="diff d${ch.difficulty}">${DIFF[ch.difficulty]} · ${XP[ch.difficulty]} XP</span></div>
+        <h2>${esc(ch.title)} ${solved ? "✅" : ""}</h2>
+        <div class="prompt">${ch.prompt}</div>
+        ${ch.ordered ? `<div class="kbd" style="margin-top:6px">↕ Row order matters for this one.</div>` : `<div class="kbd" style="margin-top:6px">Row order does not matter. Column names don't matter, but column order does.</div>`}
+        ${ch.check ? `<div class="info">This challenge changes data. Your statements run on a fresh copy of the database. Afterwards we run a check query to see what's in the table:<pre class="sql norun">${esc(ch.check)}</pre></div>` : ""}
+      </div>
+      <div class="card">
+        <div class="editor-wrap"><textarea class="editor" id="ed" spellcheck="false" placeholder="-- write your SQL here, then press Ctrl+Enter"></textarea></div>
+        <div class="actions">
+          <button class="primary" id="runBtn">▶ Run &amp; Check</button>
+          <span class="kbd">Ctrl+Enter</span>
+          <span class="spacer"></span>
+          <button id="expBtn">👀 Expected output</button>
+          <button id="hintBtn">💡 Hint${hints.length > 1 ? "s" : ""} (halves XP)</button>
+          <button id="giveBtn">🏳️ Show solution</button>
+        </div>
+        <div id="hintArea"></div><div id="fb"></div><div id="out"></div>
+      </div>
+      <div id="solArea"></div>
+      <div class="actions" style="justify-content:space-between">
+        <button id="prevBtn" ${idx === 0 ? "disabled" : ""}>← Previous</button>
+        <button id="nextBtn">${idx === w.challenges.length - 1 ? "Back to map 🗺️" : "Next →"}</button></div>
+    </section></div>`;
+    wireSidebar();
+    enhanceCode(view);
+    const ed = $("#ed");
+    ed.value = state.drafts[ch.id] ?? ch.starter ?? "";
+    let saveT;
+    wireEditor(ed, run, () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
+    $("#runBtn").onclick = run;
+    ed.focus();
+
+    let hintShown = 0;
+    const showHints = () => {
+      $("#hintArea").innerHTML = hints.slice(0, hintShown).map((h, i) => `<div class="hintbox">💡 <b>Hint ${i + 1}:</b> ${h}</div>`).join("");
+    };
+    if (state.hints[ch.id]) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
+    $("#hintBtn").onclick = () => {
+      if (!hints.length) return toast("No hint for this one. You've got this!");
+      hintShown = Math.min(hints.length, hintShown + 1);
+      if (!state.solved[ch.id]) { state.hints[ch.id] = hintShown; save(); }
+      showHints();
+    };
+    $("#giveBtn").onclick = () => {
+      if (!state.solved[ch.id] && !state.revealed[ch.id] && !confirm("Show the solution? You'll get 0 XP for this challenge (you can still solve it to mark it done).")) return;
+      if (!state.solved[ch.id]) { state.revealed[ch.id] = true; save(); }
+      showSolutions(ch);
+    };
+    $("#expBtn").onclick = () => {
+      const fb = $("#fb");
+      if (fb.dataset.exp) { fb.innerHTML = ""; delete fb.dataset.exp; return; }
+      fb.dataset.exp = 1;
+      fb.innerHTML = `<div class="result-meta"><b>Expected output</b> (what a correct answer returns):</div>${tableHTML(expectedFor(ch), 100)}`;
+    };
+    $("#prevBtn").onclick = () => (location.hash = `#/w/${w.id}/c/${w.challenges[idx - 1].id}`);
+    $("#nextBtn").onclick = () => {
+      const nx = w.challenges[idx + 1];
+      location.hash = nx ? `#/w/${w.id}/c/${nx.id}` : "#/map";
+    };
+    if (solved) showSolutions(ch);
+
+    function run() {
+      const sql = ed.value.trim();
+      const fb = $("#fb"), out = $("#out");
+      delete fb.dataset.exp;
+      if (!sql) return toast("Type some SQL first ✍️");
+      state.drafts[ch.id] = ed.value; save();
+      let r;
+      const t0 = performance.now();
+      try { r = execFor(ch, sql); }
+      catch (e) {
+        fb.innerHTML = `<div class="feedback err">⚠️ SQL error: ${esc(e.message)}</div>`;
+        out.innerHTML = "";
+        return;
+      }
+      const ms = (performance.now() - t0).toFixed(0);
+      out.innerHTML = (ch.check ? `<div class="result-meta"><b>Table state after your statements:</b></div>` : "") + tableHTML(r.result) + `<div class="kbd">${ms} ms</div>`;
+      const cmp = Checker.compare(expectedFor(ch), r.result, ch.ordered);
+      if (!cmp.ok) {
+        fb.innerHTML = `<div class="feedback bad">❌ Not quite. ${esc(cmp.reason)}</div>`;
+        return;
+      }
+      const first = !state.solved[ch.id];
+      if (first) {
+        const xp = state.revealed[ch.id] ? 0 : state.hints[ch.id] ? Math.floor(XP[ch.difficulty] / 2) : XP[ch.difficulty];
+        state.solved[ch.id] = { xp, at: Date.now() };
+        const today = dayStr(new Date());
+        if (!state.days.includes(today)) state.days.push(today);
+        const wasUnlocked = WORLDS.map(isUnlocked);
+        save();
+        renderStats();
+        celebrate();
+        const newly = WORLDS.filter((x, i) => !wasUnlocked[i] && isUnlocked(x));
+        toast(xp ? `+${xp} XP 🎉` : "Solved! (0 XP: solution was revealed)");
+        if (newly.length) setTimeout(() => toast(`🔓 World ${newly[0].id} unlocked: ${esc(newly[0].title)}!`, 3500), 1800);
+        $(".sidebar").innerHTML = sidebarHTML(w, ch.id);
+        wireSidebar();
+      }
+      fb.innerHTML = `<div class="feedback ok">✅ Correct! ${first ? "" : "(already solved)"} Below are other ways to write it. Reading them is the fastest way to learn.</div>`;
+      showSolutions(ch);
+    }
+  }
+
+  function showSolutions(ch) {
+    const area = $("#solArea");
+    area.innerHTML = `<div class="card solutions"><h3>🧠 Solutions (${ch.solutions.length} way${ch.solutions.length > 1 ? "s" : ""})</h3>
+      ${ch.solutions.map((s, i) => `<div class="solution"><b>Way ${i + 1}${s.label ? ": " + esc(s.label) : ""}</b>
+        <pre class="sql">${esc(dedent(s.sql))}</pre>${s.note ? `<div class="note">${s.note}</div>` : ""}</div>`).join("")}
+      ${ch.explain ? `<div class="info">${ch.explain}</div>` : ""}</div>`;
+    enhanceCode(area);
+  }
+
+  function renderSandbox() {
+    view.innerHTML = `<div class="card"><h2>🧪 Sandbox</h2>
+      <p style="color:var(--muted);margin-top:0">Your own database to play with. Changes (INSERT/UPDATE/CREATE…) persist until you press Reset or reload the page.
+      Open 📚 Schema to see every table.</p>
+      <textarea class="editor" id="sbEd" spellcheck="false" style="min-height:220px"></textarea>
+      <div class="actions"><button class="primary" id="sbRun">▶ Run</button><span class="kbd">Ctrl+Enter · Ctrl+/ to comment lines</span>
+      <span class="spacer"></span><button id="sbReset">↺ Reset database</button></div>
+      <div id="sbOut"></div></div>`;
+    const ed = $("#sbEd");
+    ed.value = state.sandbox || "-- Try anything here!\nSELECT name, price\nFROM products\nORDER BY price DESC\nLIMIT 10;";
+    const run = () => {
+      state.sandbox = ed.value; save();
+      const t0 = performance.now();
+      try {
+        const r = Checker.runAll(sandboxDb, ed.value);
+        $("#sbOut").innerHTML = tableHTML(r.result, 1000) + `<div class="kbd">${r.statements} statement${r.statements === 1 ? "" : "s"} · ${(performance.now() - t0).toFixed(0)} ms · ${sandboxDb.getRowsModified()} rows changed by the last statement</div>`;
+      } catch (e) { $("#sbOut").innerHTML = `<div class="feedback err">⚠️ ${esc(e.message)}</div>`; }
+    };
+    wireEditor(ed, run, () => { state.sandbox = ed.value; save(); });
+    $("#sbRun").onclick = run;
+    $("#sbReset").onclick = () => { sandboxDb.close(); sandboxDb = freshDb(); toast("Database reset to the original data ↺"); };
+    if (renderSandbox.pending) { ed.value = renderSandbox.pending; renderSandbox.pending = null; run(); }
+    ed.focus();
+  }
+
+  // ----------------------------------------------------------------- schema
+  const TABLE_INFO = {
+    customers: "People who signed up. Some never ordered; a few signed up twice. referred_by → customers.",
+    orders: "One row per order (header). status: processing / shipped / delivered / cancelled / returned.",
+    order_items: "Lines inside an order: which product, how many, price paid, line discount.",
+    products: "Everything we sell. price = current price, cost = what we pay the supplier.",
+    categories: "A product category tree (parent_category_id → categories).",
+    suppliers: "Companies that supply our products.",
+    payments: "Payment attempts for orders: success / failed / refunded / pending. An order can have 0, 1 or several.",
+    reviews: "Star ratings (1–5) customers gave products.",
+    employees: "ShopVerse staff. manager_id → employees (the org chart).",
+    coupons: "Discount codes. Some orders use codes that are NOT in this table.",
+    web_events: "Website click-stream (Jul–Dec 2025): page_view → add_to_cart → checkout → purchase.",
+  };
+  function renderSchema() {
+    const db = freshDb();
+    const tables = db.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values.map((r) => r[0]);
+    let h = `<div class="schema-note">Click a table to see its columns. <span class="pk">PK</span> = primary key, <span class="fk">→</span> = foreign key (links to another table).</div>`;
+    const order = Object.keys(TABLE_INFO);
+    tables.sort((a, b) => (order.indexOf(a) + 99 * (order.indexOf(a) < 0)) - (order.indexOf(b) + 99 * (order.indexOf(b) < 0)));
+    for (const t of tables) {
+      const cols = db.exec(`PRAGMA table_info("${t}")`)[0].values;
+      const fks = (db.exec(`PRAGMA foreign_key_list("${t}")`)[0] || { values: [] }).values;
+      const cnt = db.exec(`SELECT COUNT(*) FROM "${t}"`)[0].values[0][0];
+      h += `<details class="tbl"><summary>${t} <small>${cnt} rows</small></summary>
+        <div class="schema-note" style="padding-top:0">${esc(TABLE_INFO[t] || "")}</div><ul>`;
+      for (const c of cols) {
+        const fk = fks.find((f) => f[3] === c[1]);
+        h += `<li>${c[5] ? '<span class="pk">PK </span>' : ""}${esc(c[1])} <span class="ty">${esc(c[2])}${c[3] ? " NOT NULL" : ""}</span>${fk ? ` <span class="fk">→ ${esc(fk[2])}.${esc(fk[4] || "id")}</span>` : ""}</li>`;
+      }
+      h += `</ul><button class="peek" data-t="${t}">👀 Peek at the first rows</button></details>`;
+    }
+    db.close();
+    $("#schemaBody").innerHTML = h;
+    $("#schemaBody").querySelectorAll(".peek").forEach((b) => (b.onclick = () => {
+      renderSandbox.pending = `SELECT *\nFROM ${b.dataset.t}\nLIMIT 20;`;
+      $("#schema").classList.add("hidden");
+      if (location.hash === "#/sandbox") renderSandbox(); else location.hash = "#/sandbox";
+    }));
+  }
+
+  // ----------------------------------------------------------------- router
+  function route() {
+    const h = location.hash || "#/map";
+    let m;
+    window.scrollTo(0, 0);
+    if (h === "#/sandbox") return renderSandbox();
+    if ((m = h.match(/^#\/w\/(\d+)(?:\/(lesson|c\/(.+)))?$/))) {
+      const w = WORLDS.find((x) => x.id == m[1]);
+      if (w && isUnlocked(w)) {
+        if (m[3] && byId[m[3]]) return renderChallenge(w, byId[m[3]]);
+        if (m[2] === "lesson" || !w.challenges.some((c) => state.solved[c.id])) return renderLesson(w);
+        const next = w.challenges.find((c) => !state.solved[c.id]);
+        return next ? renderChallenge(w, next) : renderLesson(w);
+      }
+    }
+    renderMap();
+  }
+
+  document.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => (location.hash = "#/" + b.dataset.nav)));
+  $("#schemaBtn").onclick = () => $("#schema").classList.toggle("hidden");
+  $("#schemaClose").onclick = () => $("#schema").classList.add("hidden");
+  $("#practiceBtn").onclick = () => {
+    const pool = allChallenges.filter((c) => isUnlocked(c.world));
+    const unsolved = pool.filter((c) => !state.solved[c.id]);
+    const src = unsolved.length && Math.random() < 0.6 ? unsolved : pool;
+    const c = src[Math.floor(Math.random() * src.length)];
+    if (c) location.hash = `#/w/${c.world.id}/c/${c.id}`;
+  };
+  addEventListener("hashchange", route);
+  renderSchema();
+  renderStats();
+  route();
+})();

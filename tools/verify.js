@@ -1,0 +1,102 @@
+// Verifies every world: solutions run, alternative solutions agree, results are deterministic,
+// lesson examples run.   Usage:  node tools/verify.js [worldId ...]
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const ROOT = path.resolve(__dirname, "..");
+const initSqlJs = require(path.join(ROOT, "app/vendor/sql-wasm.js"));
+const Checker = require(path.join(ROOT, "app/checker.js"));
+
+const ctx = { window: {}, globalThis: {} };
+ctx.window = ctx;
+vm.createContext(ctx);
+const load = (f) => vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx, { filename: f });
+load("app/data.js");
+load("app/worlds.js");
+const worldFiles = fs.readdirSync(path.join(ROOT, "app/worlds")).filter((f) => f.endsWith(".js")).sort();
+for (const f of worldFiles) load("app/worlds/" + f);
+
+const only = process.argv.slice(2).map(Number);
+const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+
+(async () => {
+  const b64 = fs.readFileSync(path.join(ROOT, "app/vendor/sql-wasm-binary.js"), "utf8").match(/"([^"]+)"/)[1];
+  const SQL = await initSqlJs({ wasmBinary: Buffer.from(b64, "base64") });
+  const base = new SQL.Database();
+  base.exec(ctx.SEED_SQL);
+  const bytes = base.export();
+  const fresh = () => new SQL.Database(bytes);
+
+  let errors = 0, warnings = 0, total = 0;
+  const err = (where, msg) => { errors++; console.log(`  ✗ ${where}: ${msg}`); };
+  const warn = (where, msg) => { warnings++; console.log(`  ⚠ ${where}: ${msg}`); };
+  const ids = new Set();
+
+  function exec(ch, sql, reverse) {
+    const db = fresh();
+    try {
+      if (reverse) db.exec("PRAGMA reverse_unordered_selects = ON");
+      if (ch.setup) db.exec(ch.setup);
+      const r = Checker.runAll(db, sql);
+      if (ch.check) return Checker.runAll(db, ch.check).result;
+      return r.result;
+    } finally { db.close(); }
+  }
+
+  for (const w of ctx.SQLG.worlds) {
+    if (only.length && !only.includes(w.id)) continue;
+    console.log(`World ${w.id}: ${w.title} (${w.challenges.length} challenges)`);
+    for (const k of ["id", "title", "icon", "tagline", "lesson", "challenges"]) if (w[k] === undefined) err(`world ${w.id}`, `missing ${k}`);
+
+    // lesson examples
+    const re = /<pre class="sql"([^>]*)>([\s\S]*?)<\/pre>/g;
+    let m, n = 0;
+    while ((m = re.exec(w.lesson || ""))) {
+      n++;
+      if (/norun/.test(m[1])) continue;
+      const db = fresh();
+      try { Checker.runAll(db, unescape(m[2])); }
+      catch (e) { err(`lesson example #${n}`, e.message + "\n      " + unescape(m[2]).trim().split("\n")[0]); }
+      finally { db.close(); }
+    }
+
+    for (const ch of w.challenges) {
+      total++;
+      const where = ch.id;
+      if (ids.has(ch.id)) err(where, "duplicate id");
+      ids.add(ch.id);
+      for (const k of ["id", "title", "difficulty", "prompt", "solutions"]) if (ch[k] === undefined) err(where, `missing ${k}`);
+      if (![1, 2, 3, 4].includes(ch.difficulty)) err(where, "difficulty must be 1-4");
+      if (!ch.solutions || !ch.solutions.length) continue;
+      let expected;
+      try { expected = exec(ch, ch.solutions[0].sql); }
+      catch (e) { err(where, "solution 1 fails: " + e.message); continue; }
+      if (!expected) { err(where, "solution 1 returns no table"); continue; }
+      if (!expected.values.length && !ch.allowEmpty) warn(where, "solution 1 returns 0 rows");
+      if (ch.ordered && !ch.check && !/order\s+by/i.test(ch.solutions[0].sql)) warn(where, "ordered=true but no ORDER BY");
+      // determinism: same answer when SQLite scans in reverse order
+      try {
+        const rev = exec(ch, ch.solutions[0].sql, true);
+        const c = Checker.compare(expected, rev, !!ch.ordered);
+        if (!c.ok) err(where, "result is not deterministic (ties / missing ORDER BY?): " + c.reason);
+      } catch (e) { /* ignore */ }
+      ch.solutions.forEach((s, i) => {
+        if (i === 0) return;
+        try {
+          const r = exec(ch, s.sql);
+          const c = Checker.compare(expected, r, !!ch.ordered);
+          if (!c.ok) err(where, `solution ${i + 1} disagrees with solution 1: ${c.reason}`);
+        } catch (e) { err(where, `solution ${i + 1} fails: ${e.message}`); }
+      });
+      // also check that each wrong answer in 'traps' is rejected (optional field)
+      (ch.traps || []).forEach((t, i) => {
+        try {
+          const r = exec(ch, t.sql);
+          if (Checker.compare(expected, r, !!ch.ordered).ok) err(where, `trap ${i + 1} is accepted as correct`);
+        } catch (e) { /* a failing trap is fine */ }
+      });
+    }
+  }
+  console.log(`\n${total} challenges checked · ${errors} errors · ${warnings} warnings`);
+  process.exit(errors ? 1 : 0);
+})();
