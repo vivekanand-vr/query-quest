@@ -1,7 +1,7 @@
 SQLG.world({
   id: 3,
   title: "ORDER BY & LIMIT: Sorting and Top-N",
-  icon: "🏆",
+  icon: "arrow-down-wide-narrow",
   tagline: "Sort results, break ties, put NULLs where you want them, and grab the top N or one page.",
   keywords: ["ORDER BY", "ASC", "DESC", "NULLS FIRST", "NULLS LAST", "LIMIT", "OFFSET", "TOP", "FETCH FIRST"],
   lesson: `

@@ -2,38 +2,49 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>SQL Ground: learn SQL by playing</title>
+  <script>
+    // Apply the saved (or system) theme before first paint to avoid a flash.
+    (function () {
+      var t = localStorage.getItem("sqlground.theme");
+      if (!t) t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <meta name="theme-color" content="#0b0b0c">
   <link rel="stylesheet" href="app/style.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand" data-nav="map"><span class="logo">◆</span> SQL&nbsp;Ground</div>
-    <nav>
-      <button data-nav="map">🗺️ Map</button>
-      <button data-nav="sandbox">🧪 Sandbox</button>
-      <button id="practiceBtn" title="Random challenge from what you've unlocked">🎲 Practice</button>
-      <button id="schemaBtn">📚 Schema</button>
+    <a class="brand" href="#/map" aria-label="SQL Ground home"><span class="mark"></span><span class="brand-name">SQL Ground</span></a>
+    <nav class="nav" aria-label="Main">
+      <button data-nav="map" data-icon="map">Map</button>
+      <button data-nav="sandbox" data-icon="flask-conical">Sandbox</button>
+      <button id="practiceBtn" data-icon="shuffle" title="Random challenge from what you have unlocked">Practice</button>
+      <button id="schemaBtn" data-icon="database">Schema</button>
     </nav>
     <div class="stats">
-      <span id="streak" title="Days in a row with at least one solve">🔥 0</span>
-      <div class="rank">
-        <div class="rank-name" id="rankName">Rookie</div>
+      <span id="streak" class="streak" title="Days in a row with at least one solve"></span>
+      <div class="rank" title="Your rank">
+        <div class="rank-row"><span id="rankName" class="rank-name">Rookie</span><span id="xpText" class="xp-text">0 XP</span></div>
         <div class="xpbar"><div id="xpFill"></div></div>
-        <div class="xp-text" id="xpText">0 XP</div>
       </div>
+      <button id="themeBtn" class="icon-btn" aria-label="Toggle dark / light theme" title="Toggle theme"></button>
     </div>
   </header>
 
-  <main id="view"><div class="loading">Loading the database engine…</div></main>
+  <main id="view"><div class="loading"><span class="spinner"></span>Loading the database engine…</div></main>
 
-  <aside id="schema" class="drawer hidden">
-    <div class="drawer-head"><b>ShopVerse database</b><button id="schemaClose">✕</button></div>
+  <div id="scrim" class="scrim hidden"></div>
+  <aside id="schema" class="drawer hidden" aria-label="Database schema">
+    <div class="drawer-head"><div><div class="eyebrow">Database</div><b>ShopVerse schema</b></div><button id="schemaClose" class="icon-btn" aria-label="Close" data-icon="x"></button></div>
     <div id="schemaBody"></div>
   </aside>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 
+  <script src="app/vendor/icons.js"></script>
   <script src="app/vendor/sql-wasm.js"></script>
   <script src="app/vendor/sql-wasm-binary.js"></script>
   <script src="app/data.js"></script>

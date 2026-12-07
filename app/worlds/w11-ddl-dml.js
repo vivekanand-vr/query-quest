@@ -1,12 +1,12 @@
 SQLG.world({
   id: 11,
   title: "Building & Changing Data: DDL, DML, Transactions",
-  icon: "🏗️",
+  icon: "hammer",
   tagline: "Create tables, insert, update and delete rows safely, and use views, indexes and transactions.",
   keywords: ["CREATE TABLE", "PRIMARY KEY", "NOT NULL", "UNIQUE", "CHECK", "DEFAULT", "FOREIGN KEY", "ALTER TABLE", "DROP", "INSERT", "UPDATE", "DELETE", "ON CONFLICT", "RETURNING", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "VIEW", "INDEX", "TRIGGER"],
   lesson: `
 <p>So far you've only <i>read</i> data. Now the ShopVerse engineering team trusts you with write access. With that comes responsibility:
-one <code>UPDATE</code> without a <code>WHERE</code> can change every row. Every <b>▶ Run</b> in this lesson works on a fresh copy of the database, so experiment freely.</p>
+one <code>UPDATE</code> without a <code>WHERE</code> can change every row. Every <b>Run</b> in this lesson works on a fresh copy of the database, so experiment freely.</p>
 
 <h2>1. Data types</h2>
 <table>
@@ -96,7 +96,7 @@ SELECT * FROM categories WHERE category_id &gt;= 17;</pre>
 <h2>5. UPDATE: change existing rows</h2>
 <pre class="sql norun">UPDATE table_name
 SET col1 = new_value, col2 = new_value
-WHERE condition;          -- ⚠️ without WHERE, EVERY row changes</pre>
+WHERE condition;          -- without WHERE, EVERY row changes</pre>
 <pre class="sql">-- Safe workflow: 1) SELECT the rows you plan to change, 2) turn it into UPDATE with the same WHERE
 SELECT product_id, name, price FROM products WHERE brand = 'ChargeIt';
 
@@ -115,7 +115,7 @@ SELECT * FROM suppliers;</pre>
 <p>SQLite 3.33+, PostgreSQL and SQL Server also support <code>UPDATE … SET … FROM other_table WHERE …</code> to update from a join. MySQL writes it as <code>UPDATE a JOIN b ON … SET …</code>.</p>
 
 <h2>6. DELETE: remove rows</h2>
-<pre class="sql norun">DELETE FROM table_name WHERE condition;   -- ⚠️ without WHERE, the table is emptied</pre>
+<pre class="sql norun">DELETE FROM table_name WHERE condition;   -- without WHERE, the table is emptied</pre>
 <pre class="sql">DELETE FROM web_events
 WHERE session_id IN (SELECT session_id FROM web_events WHERE device = 'tablet');
 SELECT device, COUNT(*) FROM web_events GROUP BY device;</pre>
@@ -222,9 +222,9 @@ SELECT * FROM price_log;</pre>
 <h2>12. Normalisation: designing good tables</h2>
 <p>Why are customers, orders and order_items separate tables instead of one giant spreadsheet? To store each fact <b>once</b>.</p>
 <ul>
-<li><b>1NF</b>: one value per cell, with no lists. ❌ <code>orders.products = 'Phone, Case, Cable'</code> ✅ one <code>order_items</code> row per product.</li>
-<li><b>2NF</b>: every column depends on the <i>whole</i> key. ❌ storing <code>product_name</code> in <code>order_items</code> (key: order + product), because the name depends only on the product. ✅ keep it in <code>products</code>.</li>
-<li><b>3NF</b>: no column depends on another non-key column. ❌ storing <code>customer_city</code> and <code>customer_country</code> in <code>orders</code>. ✅ they live in <code>customers</code>.</li>
+<li><b>1NF</b>: one value per cell, with no lists. Bad: <code>orders.products = 'Phone, Case, Cable'</code> Good: one <code>order_items</code> row per product.</li>
+<li><b>2NF</b>: every column depends on the <i>whole</i> key. Bad: storing <code>product_name</code> in <code>order_items</code> (key: order + product), because the name depends only on the product. Good: keep it in <code>products</code>.</li>
+<li><b>3NF</b>: no column depends on another non-key column. Bad: storing <code>customer_city</code> and <code>customer_country</code> in <code>orders</code>. Good: they live in <code>customers</code>.</li>
 </ul>
 <div class="tip">Duplication causes <b>update anomalies</b>: change a product name in one place and it's still old in another.
 Sometimes we copy data on purpose (<code>order_items.unit_price</code> keeps the price <i>at purchase time</i>, and <code>orders.shipping_city</code> keeps where that parcel went). That's a design choice, not an accident.</div>

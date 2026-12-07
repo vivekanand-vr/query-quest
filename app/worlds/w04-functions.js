@@ -1,7 +1,7 @@
 SQLG.world({
   id: 4,
   title: "Functions: Text, Numbers, Dates, CASE & NULL",
-  icon: "🧰",
+  icon: "wrench",
   tagline: "Clean messy text, round money, do date maths, add if/else logic and handle missing values.",
   keywords: ["UPPER", "LOWER", "LENGTH", "TRIM", "SUBSTR", "REPLACE", "INSTR", "printf", "ROUND", "ABS", "CAST", "typeof",
     "date", "datetime", "strftime", "julianday", "unixepoch", "CASE", "IIF", "COALESCE", "IFNULL", "NULLIF"],
@@ -110,10 +110,10 @@ FROM products;</pre>
 <p><b>Simple CASE</b>: compare one expression against several values:</p>
 <pre class="sql">SELECT order_id, status,
        CASE status
-         WHEN 'delivered' THEN '✅'
-         WHEN 'cancelled' THEN '❌'
-         ELSE '⏳'
-       END AS icon
+         WHEN 'delivered' THEN 'Done'
+         WHEN 'cancelled' THEN 'Cancelled'
+         ELSE 'In progress'
+       END AS label
 FROM orders
 LIMIT 10;</pre>
 <p><code>IIF(condition, if_true, if_false)</code> is a short CASE with one branch (SQLite, SQL Server; MySQL calls it <code>IF()</code>):</p>

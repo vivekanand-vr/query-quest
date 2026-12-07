@@ -1,7 +1,7 @@
 SQLG.world({
   id: 7,
   title: "Subqueries: Queries inside Queries",
-  icon: "🪆",
+  icon: "layers",
   tagline: "Use the answer of one query inside another: scalar, IN, EXISTS, correlated and derived tables.",
   keywords: ["(SELECT …)", "IN (subquery)", "NOT IN", "EXISTS", "NOT EXISTS", "correlated", "derived table", "ANY / ALL"],
   lesson: `
@@ -35,7 +35,7 @@ WHERE customer_id IN (SELECT customer_id
 <p><code>IN</code> ignores duplicates in the list, so each customer appears once even if they ordered five times.
 A <code>JOIN</code> would repeat them, and you'd need <code>DISTINCT</code>.</p>
 
-<h2>3. NOT IN and the NULL trap ⚠️</h2>
+<h2>3. NOT IN and the NULL trap</h2>
 <p><code>NOT IN</code> means "not equal to any value in the list". But <code>x &lt;&gt; NULL</code> is <b>unknown</b>, not true.
 So if the list contains even <b>one NULL</b>, <code>NOT IN</code> is never true, and you get <b>zero rows</b>.</p>
 <pre class="sql">-- 0 rows! customers.referred_by contains NULLs

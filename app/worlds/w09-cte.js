@@ -1,7 +1,7 @@
 SQLG.world({
   id: 9,
   title: "CTEs & Recursive Queries",
-  icon: "🌳",
+  icon: "network",
   tagline: "Name your subqueries with WITH, then use recursion to walk trees and generate series.",
   keywords: ["WITH", "AS ( … )", "multiple CTEs", "WITH RECURSIVE", "anchor", "UNION ALL", "MATERIALIZED", "series", "hierarchy"],
   lesson: `

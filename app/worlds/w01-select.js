@@ -1,7 +1,7 @@
 SQLG.world({
   id: 1,
   title: "SELECT: Asking for Data",
-  icon: "🔍",
+  icon: "search",
   tagline: "Pick columns, rename them, calculate new ones, and remove duplicates.",
   keywords: ["SELECT", "FROM", "*", "AS", "+ - * / %", "||", "DISTINCT", "-- comments", "'text'", '"identifiers"'],
   lesson: `

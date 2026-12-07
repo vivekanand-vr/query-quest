@@ -1,4 +1,4 @@
-# ◆ SQL Ground: learn SQL from zero to advanced by playing
+# SQL Ground: learn SQL from zero to advanced by playing
 
 A self-contained SQL course and game. You are the new data analyst at **ShopVerse**, an online store.
 Every world teaches a group of SQL keywords with a short interactive lesson, then gives you real business questions to answer against a real database.
@@ -15,28 +15,30 @@ Earn XP, climb ranks, unlock worlds, and after every solve read **2–3 differen
 | **PostgreSQL** (optional, after World 12) | The most common database in industry. Practise the dialect differences | Install PostgreSQL + DBeaver or pgAdmin. Most queries from this course run unchanged. See §6 for the differences |
 
 The game uses **SQLite** (the real engine, compiled to WebAssembly, running inside the page). SQLite was chosen because it needs zero setup and supports all modern SQL: CTEs, recursive queries, window functions, FULL JOIN, UPSERT and JSON.
-Your progress is saved in the browser (localStorage). Use **💾 Export progress** on the map to back it up or move it to another browser.
+Your progress is saved in the browser (localStorage). Use **Export progress** on the map to back it up or move it to another browser.
 
 ---
 
 ## 2. How to play (and learn fastest)
 
-1. **Open a world → read the lesson.** Press **▶ Run** on every example and change it a little. Breaking things on purpose is the fastest way to learn.
+1. **Open a world → read the lesson.** Press **Run** on every example and change it a little. Breaking things on purpose is the fastest way to learn.
 2. **Do the challenges in order.** Write your query in the editor and press **Ctrl+Enter**. The game compares your result with the correct one: same columns in the same order, same rows. Column names don't matter. Row order matters only when the challenge says so.
-3. **Stuck?** First click **👀 Expected output** (it's free). Then **💡 Hint** (it halves the XP). **🏳️ Show solution** gives 0 XP, but you still learn.
+3. **Stuck?** First click **Expected** to see the expected output (it's free). Then **Hint** (it halves the XP). **Solution** gives 0 XP, but you still learn.
 4. **After every solve, read all the solutions.** Each one shows a different technique: `IN` vs `OR`, `JOIN` vs `EXISTS`, CTE vs subquery, window vs self-join. This is the most valuable part.
-5. **🎲 Practice** every day for 10 minutes: it picks random challenges from what you've unlocked. Re-solving from memory beats re-reading.
-6. **🧪 Sandbox** is a free database to play with: try `DELETE`, `DROP`, anything. **↺ Reset** restores it.
-7. **📚 Schema** (top bar) shows every table and column at any time.
+5. **Practice** every day for 10 minutes: it picks random challenges from what you've unlocked. Re-solving from memory beats re-reading.
+6. **Sandbox** is a free database to play with: try `DELETE`, `DROP`, anything. **Reset database** restores it.
+7. **Schema** (top bar) shows every table and column at any time.
 
 | Difficulty | XP | | Rank | needs |
 |---|---|---|---|---|
 | Easy | 10 | | Rookie → Query Cadet → Data Explorer | first worlds |
 | Medium | 20 | | Filter Fighter → Aggregation Ace | |
 | Hard | 35 | | Join Ninja → Subquery Sage | |
-| Boss | 60 | | Window Wizard → **SQL Grandmaster 👑** | 90% of all XP |
+| Boss | 60 | | Window Wizard → **SQL Grandmaster** | 90% of all XP |
 
 Solve 60% of a world to unlock the next one. If you already know the basics, tick **Unlock all worlds** on the map.
+
+Use the sun / moon button in the top-right corner to switch between dark and light themes. The layout also works on phones and tablets.
 
 Shortcuts in the editor: **Ctrl+Enter** run · **Tab** indent · **Ctrl+/** comment/uncomment lines.
 
@@ -46,19 +48,19 @@ Shortcuts in the editor: **Ctrl+Enter** run · **Tab** indent · **Ctrl+/** comm
 
 | # | World | You learn | Level | Time |
 |---|---|---|---|---|
-| 0 | 🚪 Welcome to the Database | tables, rows, columns, keys, NULL, your first `SELECT` | Beginner | 20 min |
-| 1 | 🔍 SELECT | `SELECT` `FROM` `*` `AS` arithmetic `\|\|` `DISTINCT` comments, integer division | Beginner | 45 min |
-| 2 | 🎯 WHERE | `=` `<>` `<` `>` `AND` `OR` `NOT` `BETWEEN` `IN` `LIKE` `IS NULL`, three-valued logic | Beginner | 1 h |
-| 3 | 📶 ORDER BY & LIMIT | sorting, multiple keys, `NULLS FIRST/LAST`, `LIMIT` `OFFSET`, top-N, pagination | Beginner | 30 min |
-| 4 | 🧰 Functions | text, number and date functions, `CASE`, `COALESCE`, `NULLIF`, `CAST` | Beginner+ | 1.5 h |
-| 5 | 📊 GROUP BY | `COUNT` `SUM` `AVG` `MIN` `MAX`, `GROUP BY`, `HAVING`, conditional aggregation, query order | Intermediate | 1.5 h |
-| 6 | 🔗 JOINs | `INNER` `LEFT` `RIGHT` `FULL` `CROSS`, self joins, anti-joins, fan-out trap | Intermediate | 2 h |
-| 7 | 🪆 Subqueries | scalar, `IN`, `EXISTS`, correlated, derived tables, NOT IN + NULL trap | Intermediate | 1.5 h |
-| 8 | ➕ Set operations | `UNION` `UNION ALL` `INTERSECT` `EXCEPT` | Intermediate | 30 min |
-| 9 | 🧱 CTEs & recursion | `WITH`, chained CTEs, `WITH RECURSIVE`, org charts, category trees, calendars | Advanced | 1.5 h |
-| 10 | 🪟 Window functions | `OVER` `PARTITION BY` `ROW_NUMBER` `RANK` `DENSE_RANK` `LAG` `LEAD`, running totals, frames | Advanced | 2.5 h |
-| 11 | 🏗️ DDL, DML & transactions | `CREATE` `ALTER` `DROP` `INSERT` `UPDATE` `DELETE`, UPSERT, constraints, views, indexes, `BEGIN/COMMIT/ROLLBACK` | Advanced | 2 h |
-| 12 | 🐉 Boss levels | cohorts, retention, funnels, RFM, gaps & islands, median, pivots, market basket, interview classics | Expert | 3+ h |
+| 0 | Welcome to the Database | tables, rows, columns, keys, NULL, your first `SELECT` | Beginner | 20 min |
+| 1 | SELECT | `SELECT` `FROM` `*` `AS` arithmetic `\|\|` `DISTINCT` comments, integer division | Beginner | 45 min |
+| 2 | WHERE | `=` `<>` `<` `>` `AND` `OR` `NOT` `BETWEEN` `IN` `LIKE` `IS NULL`, three-valued logic | Beginner | 1 h |
+| 3 | ORDER BY & LIMIT | sorting, multiple keys, `NULLS FIRST/LAST`, `LIMIT` `OFFSET`, top-N, pagination | Beginner | 30 min |
+| 4 | Functions | text, number and date functions, `CASE`, `COALESCE`, `NULLIF`, `CAST` | Beginner+ | 1.5 h |
+| 5 | GROUP BY | `COUNT` `SUM` `AVG` `MIN` `MAX`, `GROUP BY`, `HAVING`, conditional aggregation, query order | Intermediate | 1.5 h |
+| 6 | JOINs | `INNER` `LEFT` `RIGHT` `FULL` `CROSS`, self joins, anti-joins, fan-out trap | Intermediate | 2 h |
+| 7 | Subqueries | scalar, `IN`, `EXISTS`, correlated, derived tables, NOT IN + NULL trap | Intermediate | 1.5 h |
+| 8 | Set operations | `UNION` `UNION ALL` `INTERSECT` `EXCEPT` | Intermediate | 30 min |
+| 9 | CTEs & recursion | `WITH`, chained CTEs, `WITH RECURSIVE`, org charts, category trees, calendars | Advanced | 1.5 h |
+| 10 | Window functions | `OVER` `PARTITION BY` `ROW_NUMBER` `RANK` `DENSE_RANK` `LAG` `LEAD`, running totals, frames | Advanced | 2.5 h |
+| 11 | DDL, DML & transactions | `CREATE` `ALTER` `DROP` `INSERT` `UPDATE` `DELETE`, UPSERT, constraints, views, indexes, `BEGIN/COMMIT/ROLLBACK` | Advanced | 2 h |
+| 12 | Boss levels | cohorts, retention, funnels, RFM, gaps & islands, median, pivots, market basket, interview classics | Expert | 3+ h |
 
 ### Suggested study plan (the fast track: about 2 weeks at 1–1.5 h/day)
 
@@ -74,7 +76,7 @@ Shortcuts in the editor: **Ctrl+Enter** run · **Tab** indent · **Ctrl+/** comm
 | 10–11 | World 10 (window functions are what separates intermediate from advanced) |
 | 12 | World 11 |
 | 13–14 | World 12 boss levels, then redo any challenge you needed a hint for |
-| Every day | 10 min of 🎲 Practice before starting something new |
+| Every day | 10 min of Practice before starting something new |
 
 **Done when:** you can solve the Boss challenges without hints. At that point you are at the level of a typical data analyst / backend SQL interview.
 
@@ -121,17 +123,16 @@ Files:
 
 ```
 play.html                 ← open this
-WORKBOOK.md               ← every lesson + challenge + solutions as one readable document
 app/
   app.js, style.css       game engine & UI
   checker.js              compares your result with the expected result
   worlds/w00…w12-*.js     lessons + challenges (one file per world)
+  vendor/icons.js         the Lucide icons used by the UI (offline)
   data.js                 the dataset, embedded for the browser
   vendor/                 sql.js (SQLite compiled to WebAssembly)
 data/                     shopverse.db, shopverse.sql, build_dataset.py
 tools/
   verify.js               runs every solution and checks that the alternatives agree
-  build_workbook.js       regenerates WORKBOOK.md
 ```
 
 `node tools/verify.js` runs every solution, checks that alternative solutions give identical results, checks that no answer depends on luck (row order / ties), and runs every lesson example.

@@ -1,7 +1,7 @@
 SQLG.world({
   id: 5,
   title: "GROUP BY: Summarising Data",
-  icon: "📊",
+  icon: "chart-column",
   tagline: "Count, sum and average. Turn thousands of rows into a report.",
   keywords: ["COUNT", "COUNT(DISTINCT)", "SUM", "AVG", "MIN", "MAX", "TOTAL", "GROUP_CONCAT", "GROUP BY", "HAVING", "FILTER"],
   lesson: `

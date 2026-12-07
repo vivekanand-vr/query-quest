@@ -1,7 +1,7 @@
 SQLG.world({
   id: 6,
   title: "JOINs: Combining Tables",
-  icon: "🔗",
+  icon: "link-2",
   tagline: "Link customers, orders, products and more. This is where SQL gets powerful.",
   keywords: ["JOIN", "INNER JOIN", "ON", "USING", "LEFT JOIN", "RIGHT JOIN", "FULL OUTER JOIN", "CROSS JOIN", "self join", "anti-join", "aliases"],
   lesson: `
@@ -77,7 +77,7 @@ LEFT JOIN orders o ON o.customer_id = c.customer_id
 WHERE o.order_id IS NULL;</pre>
 <p>This pattern, <b>LEFT JOIN + IS NULL</b>, is called an <b>anti-join</b>. You'll see two other ways to write it later: <code>NOT EXISTS</code> (World 7) and <code>EXCEPT</code> (World 8).</p>
 
-<h3>⚠️ The #1 LEFT JOIN trap: filtering the right table in WHERE</h3>
+<h3>The #1 LEFT JOIN trap: filtering the right table in WHERE</h3>
 <p>Task: every Swedish customer and their <b>cancelled</b> orders, keeping customers who have none.</p>
 <pre class="sql">-- WRONG: the WHERE throws away every customer whose o.status is NULL,
 -- which quietly turns the LEFT JOIN back into an INNER JOIN
@@ -149,7 +149,7 @@ JOIN categories cat ON cat.category_id = p.category_id
 GROUP BY cat.category_id, cat.name
 ORDER BY revenue DESC;</pre>
 
-<h3>⚠️ The fan-out (double counting) trap</h3>
+<h3>The fan-out (double counting) trap</h3>
 <p>An order has many items <b>and</b> many payments. Join orders to <i>both</i> and each item gets paired with each payment.
 An order with 3 items and 2 payments becomes 6 rows, and your SUM of payments comes out 3× too big.</p>
 <pre class="sql">-- order 12: compare the true numbers with the fanned-out join

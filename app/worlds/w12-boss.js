@@ -1,7 +1,7 @@
 SQLG.world({
   id: 12,
   title: "Boss Levels: Real-World Analytics & Interview Classics",
-  icon: "🐉",
+  icon: "swords",
   tagline: "Growth, cohorts, RFM, funnels, streaks, medians, pivots and other questions real analysts get asked.",
   keywords: ["CTE chains", "LAG", "NTILE", "gaps & islands", "median", "pivot", "self-join", "cohorts", "funnels", "EXPLAIN QUERY PLAN"],
   lesson: `

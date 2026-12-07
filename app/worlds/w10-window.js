@@ -1,7 +1,7 @@
 SQLG.world({
   id: 10,
   title: "Window Functions",
-  icon: "🪟",
+  icon: "chart-line",
   tagline: "Rankings, running totals, moving averages and comparing a row with its neighbours, while keeping every row.",
   keywords: ["OVER", "PARTITION BY", "ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "LAG", "LEAD", "FIRST_VALUE", "LAST_VALUE", "NTH_VALUE", "ROWS BETWEEN", "RANGE", "WINDOW", "PERCENT_RANK", "CUME_DIST"],
   lesson: `

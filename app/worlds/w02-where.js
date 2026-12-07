@@ -1,7 +1,7 @@
 SQLG.world({
   id: 2,
   title: "WHERE: Filtering Rows",
-  icon: "🧹",
+  icon: "filter",
   tagline: "Keep only the rows you need: comparisons, AND/OR/NOT, ranges, lists, patterns and NULL.",
   keywords: ["WHERE", "= <> != < > <= >=", "AND", "OR", "NOT", "BETWEEN", "IN", "NOT IN", "LIKE", "% _", "ESCAPE", "GLOB", "IS NULL", "IS NOT NULL"],
   lesson: `

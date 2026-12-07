@@ -1,7 +1,7 @@
 SQLG.world({
   id: 8,
   title: "Set Operations: UNION, INTERSECT, EXCEPT",
-  icon: "🧩",
+  icon: "combine",
   tagline: "Stack query results on top of each other, and find overlaps and differences.",
   keywords: ["UNION", "UNION ALL", "INTERSECT", "EXCEPT", "MINUS"],
   lesson: `

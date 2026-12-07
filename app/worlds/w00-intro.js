@@ -1,7 +1,7 @@
 SQLG.world({
   id: 0,
   title: "Welcome to the Database",
-  icon: "🚪",
+  icon: "door-open",
   tagline: "What a database is, what SQL is, and your very first query.",
   keywords: ["database", "table", "row", "column", "primary key", "foreign key", "SELECT", "FROM", ";"],
   lesson: `
@@ -23,7 +23,7 @@ Every click, order and payment is stored in a <b>database</b>. Your job as the n
 </table>
 
 <h2>2. The ShopVerse tables (your playground)</h2>
-<p>Click <b>📚 Schema</b> at the top at any time to see every column. Here is the big picture:</p>
+<p>Click <b>Schema</b> at the top at any time to see every column. Here is the big picture:</p>
 <pre class="sql norun">
 customers ──< orders ──< order_items >── products >── categories (tree: parent_category_id)
     │  └── referred_by (a customer invited by another customer)      └── suppliers
@@ -54,7 +54,7 @@ you describe <i>what</i> you want and the database works out <i>how</i> to get i
 <h2>4. Your first query</h2>
 <p>Every query that reads data has at least two parts: <code>SELECT</code> (which columns) and <code>FROM</code> (which table). The <code>*</code> means "all columns".</p>
 <pre class="sql">SELECT * FROM categories;</pre>
-<p>Press <b>▶ Run</b> on any grey code box in a lesson to see its result right there. Try it!</p>
+<p>Press <b>Run</b> on any grey code box in a lesson to see its result right there. Try it!</p>
 <ul>
 <li>SQL keywords are <b>not case-sensitive</b>: <code>select</code>, <code>SELECT</code> and <code>SeLeCt</code> all work. By convention we write keywords in CAPITALS.</li>
 <li>The <code>;</code> ends a statement. With one statement it's optional, but it's a good habit.</li>
@@ -71,8 +71,8 @@ SELECT 'Hello, SQL!' AS greeting, 6 * 7 AS answer;</pre>
 Column <i>names</i> don't matter. Row order only matters when the challenge says so.</li>
 <li>Easy = 10 XP, Medium = 20, Hard = 35, Boss = 60. A hint halves the XP. Showing the solution gives 0.</li>
 <li>After solving, <b>always read the other solutions</b>. Seeing 2–3 ways to write the same query is the fastest way to get fluent.</li>
-<li>🎲 <b>Practice</b> picks a random challenge. Use it daily to repeat what you've learned. That's how it sticks.</li>
-<li>🧪 <b>Sandbox</b> is a free playground: try anything, even <code>DELETE</code>. Reset brings the data back.</li>
+<li><b>Practice</b> picks a random challenge. Use it daily to repeat what you've learned. That's how it sticks.</li>
+<li><b>Sandbox</b> is a free playground: try anything, even <code>DELETE</code>. Reset brings the data back.</li>
 </ul>
 `,
   challenges: [
