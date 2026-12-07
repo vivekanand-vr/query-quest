@@ -1,4 +1,4 @@
-/* SQL Ground: game logic. Plain JS, no build step. */
+/* QueryQuest: game logic. Plain JS, no build step. */
 (async function () {
   const $ = (s, el = document) => el.querySelector(s);
   const I = window.icon; // I("name", "lg") → inline Lucide SVG
@@ -7,8 +7,14 @@
   const XP = { 1: 10, 2: 20, 3: 35, 4: 60 };
   const DIFF = { 1: "Easy", 2: "Medium", 3: "Hard", 4: "Boss" };
   const UNLOCK_RATIO = 0.6;
-  const STORE = "sqlground.v1";
-  const THEME_KEY = "sqlground.theme";
+  const STORE = "queryquest.v1";
+  const THEME_KEY = "queryquest.theme";
+  // One-time move of progress saved under the project's old name (SQL Ground).
+  for (const [oldKey, newKey] of [["sqlground.v1", STORE], ["sqlground.theme", THEME_KEY]]) {
+    const v = localStorage.getItem(oldKey);
+    if (v !== null && localStorage.getItem(newKey) === null) localStorage.setItem(newKey, v);
+    localStorage.removeItem(oldKey);
+  }
 
   // Static buttons declare their icon with data-icon="name".
   document.querySelectorAll("[data-icon]").forEach((b) => b.insertAdjacentHTML("afterbegin", I(b.dataset.icon)));
@@ -273,7 +279,7 @@
     $("#exportBtn").onclick = () => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
-      a.download = "sql-ground-progress.json";
+      a.download = "queryquest-progress.json";
       a.click();
     };
     $("#importBtn").onclick = () => {

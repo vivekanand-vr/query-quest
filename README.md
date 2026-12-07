@@ -1,4 +1,4 @@
-# SQL Ground: learn SQL from zero to advanced by playing
+# QueryQuest: learn SQL from zero to advanced by playing
 
 A self-contained SQL course and game. You are the new data analyst at **ShopVerse**, an online store.
 Every world teaches a group of SQL keywords with a short interactive lesson, then gives you real business questions to answer against a real database.

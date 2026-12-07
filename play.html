@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>SQL Ground: learn SQL by playing</title>
+  <title>QueryQuest: learn SQL by playing</title>
   <script>
     // Apply the saved (or system) theme before first paint to avoid a flash.
     (function () {
-      var t = localStorage.getItem("sqlground.theme");
+      var t = localStorage.getItem("queryquest.theme") || localStorage.getItem("sqlground.theme");
       if (!t) t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
       document.documentElement.dataset.theme = t;
     })();
@@ -17,7 +17,7 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#/map" aria-label="SQL Ground home"><span class="mark"></span><span class="brand-name">SQL Ground</span></a>
+    <a class="brand" href="#/map" aria-label="QueryQuest home"><span class="mark"></span><span class="brand-name">QueryQuest</span></a>
     <nav class="nav" aria-label="Main">
       <button data-nav="map" data-icon="map">Map</button>
       <button data-nav="sandbox" data-icon="flask-conical">Sandbox</button>
