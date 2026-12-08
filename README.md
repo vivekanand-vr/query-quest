@@ -4,6 +4,8 @@ A self-contained SQL course and game. You are the new data analyst at **ShopVers
 Every world teaches a group of SQL keywords with a short interactive lesson, then gives you real business questions to answer against a real database.
 Earn XP, climb ranks, unlock worlds, and after every solve read **2–3 different correct answers**.
 
+Want to know what happens under the hood? Read **[How QueryQuest works](docs/HOW-IT-WORKS.md)**.
+
 ---
 
 ## 1. Setup (about 1 minute)
@@ -20,6 +22,8 @@ Your progress is saved in the browser (localStorage). Use **Export progress** on
 ---
 
 ## 2. How to play (and learn fastest)
+
+![The game loop](docs/images/game-loop.png)
 
 1. **Open a world → read the lesson.** Press **Run** on every example and change it a little. Breaking things on purpose is the fastest way to learn.
 2. **Do the challenges in order.** Write your query in the editor and press **Ctrl+Enter**. The game compares your result with the correct one: same columns in the same order, same rows. Column names don't matter. Row order matters only when the challenge says so.
@@ -88,13 +92,9 @@ Shortcuts in the editor: **Ctrl+Enter** run · **Tab** indent · **Ctrl+/** comm
 NULLs, duplicate accounts, emails with CAPITALS and spaces, an apostrophe in a name (`O'Brien`), customers who never ordered, products that never sold, a category with no products,
 coupon codes that don't exist, failed / split / refunded payments, price changes over time, and seasonal Black Friday spikes.
 
-```
-customers ──< orders ──< order_items >── products >── categories (tree)
-   │  └─ referred_by → customers          │              └─ suppliers
-   │        orders ──< payments            │
-   └──< reviews >──────────────────────────┘
-employees (manager_id → employees)    coupons (orders.coupon_code)    web_events (click-stream)
-```
+![ShopVerse database diagram](docs/images/er-diagram.png)
+
+*PK = primary key, FK = foreign key. On the lines, a crow's foot means "many", a bar "exactly one" and a circle "zero or…". The dotted line is a link the database doesn't enforce. More diagrams of the data (order lifecycle, category tree, org chart, website funnel) are in [How QueryQuest works](docs/HOW-IT-WORKS.md#3-the-data).*
 
 | Table | Rows | What's in it |
 |---|---|---|
@@ -127,12 +127,16 @@ app/
   app.js, style.css       game engine & UI
   checker.js              compares your result with the expected result
   worlds/w00…w12-*.js     lessons + challenges (one file per world)
-  vendor/icons.js         the Lucide icons used by the UI (offline)
   data.js                 the dataset, embedded for the browser
-  vendor/                 sql.js (SQLite compiled to WebAssembly)
+  vendor/                 sql.js (SQLite compiled to WebAssembly) and the Lucide icons
 data/                     shopverse.db, shopverse.sql, build_dataset.py
+docs/
+  HOW-IT-WORKS.md         how the app works, with diagrams
+  images/                 the diagrams as PNG images
+  diagrams/               their Mermaid sources
 tools/
   verify.js               runs every solution and checks that the alternatives agree
+  diagram_sources.py      rebuilds the data-driven diagram sources from the database
 ```
 
 `node tools/verify.js` runs every solution, checks that alternative solutions give identical results, checks that no answer depends on luck (row order / ties), and runs every lesson example.
@@ -164,3 +168,36 @@ You'll learn standard SQL. When you move to another database, these are the thin
 - **Practice more:** LeetCode SQL 50, HackerRank SQL, DataLemur (interview questions), StrataScratch.
 - **Go deeper:** *SQL Performance Explained* / use-the-index-luke.com (indexes), the PostgreSQL docs on window functions and `EXPLAIN ANALYZE`.
 - **Build something:** load a CSV you care about (your bank statements, Spotify history, a Kaggle dataset) into SQLite or PostgreSQL and ask it 20 questions.
+
+---
+
+## 8. Planned features
+
+Ideas for future versions, in rough order of priority.
+
+### Learn faster
+- **Spaced-repetition Practice:** bring back challenges you needed a hint for, revealed, or solved a long time ago, instead of picking at random.
+- **Row-level feedback on wrong answers:** show exactly which rows are missing or extra, side by side with the expected result.
+- **"Explain my query" view:** show the intermediate result after each step (FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY), to make JOINs and GROUP BY easier to understand.
+
+### Better editor
+- Autocomplete for table names, column names and keywords (for example CodeMirror 6, bundled for offline use).
+- Syntax highlighting while you type, with errors pointed to the exact place in the query.
+- Query history for each challenge, so you can go back to an earlier attempt.
+
+### More game
+- **Achievements:** "10 solved without hints", "First recursive CTE", "Used 3 JOIN types", "7-day streak".
+- **Speed runs:** a timed mode with 5 random challenges from unlocked worlds.
+- **Daily challenge:** one challenge per day, with its own streak.
+- **Mistake journal:** keeps a log of your errors and shows the most common ones.
+
+### More content
+- **A second dataset** (for example a music-streaming app or a hospital) for practice on data you haven't memorised.
+- **PostgreSQL mode:** show the PostgreSQL version of each solution next to the SQLite one.
+- **Mock interviews:** 3 random Hard or Boss challenges, 45 minutes, no hints, scored at the end.
+- **Performance challenges:** make a query use an index, checked with `EXPLAIN QUERY PLAN`.
+
+### Polish
+- Installable app (PWA) that opens from a phone's home screen and works offline.
+- Optional sound when you solve a challenge, and a compact layout setting.
+- Shareable progress cards, for example "Completed World 10: Window Functions".

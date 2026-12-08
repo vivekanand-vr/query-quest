@@ -1,0 +1,37 @@
+flowchart LR
+  subgraph build["Built once, on your computer"]
+    direction TB
+    py["data/build_dataset.py<br/><small>fixed random seed</small>"]
+    sqlf["data/shopverse.sql"]
+    dbf["data/shopverse.db<br/><small>for DB Browser, VS Code…</small>"]
+    djs["app/data.js<br/><small>same SQL, for the browser</small>"]
+    py --> sqlf
+    py --> dbf
+    py --> djs
+  end
+
+  subgraph page["play.html: everything runs inside the browser"]
+    direction TB
+    engine["SQLite engine<br/><small>app/vendor/sql-wasm*.js</small>"]
+    snap[("Database snapshot<br/><small>built once at startup</small>")]
+    worlds["Lessons + challenges<br/><small>app/worlds/w00…w12</small>"]
+    checker["Answer checker<br/><small>app/checker.js</small>"]
+    app["Game + UI<br/><small>app/app.js · style.css · icons.js</small>"]
+    engine --> snap
+    worlds --> app
+    snap -- "fresh copy for every Run" --> app
+    app <--> checker
+  end
+
+  store[("Browser storage<br/><small>progress · drafts · theme</small>")]
+  verify["tools/verify.js<br/><small>tests every solution</small>"]
+
+  djs --> snap
+  app <--> store
+  worlds -.-> verify
+  djs -.-> verify
+  classDef default fill:#ffffff,stroke:#d6d3d1,color:#1c1917
+  classDef hot fill:#fff1e6,stroke:#ea580c,stroke-width:2px,color:#7c2d12
+  class app,checker hot
+  style build fill:#fafaf9,stroke:#e7e5e4
+  style page fill:#fafaf9,stroke:#e7e5e4

@@ -1,0 +1,20 @@
+flowchart LR
+  map(["Map"]) --> lesson["Read the lesson<br/><small>Run every example</small>"]
+  lesson --> ch["Challenge"]
+  ch --> write["Write SQL<br/><small>Ctrl+Enter</small>"]
+  write --> res{"Correct?"}
+  res -- no --> help["Expected output (free)<br/>Hint (half XP)<br/>Solution (0 XP)"]
+  help --> write
+  res -- yes --> xp["+XP · rank · streak"]
+  xp --> read["Read the other<br/>solutions"]
+  read --> unlock{"60% of the world<br/>solved?"}
+  unlock -- "not yet" --> ch
+  unlock -- yes --> next["Next world unlocked"]
+  next --> map
+  map -.-> practice["Practice<br/><small>random challenge</small>"]
+  practice -.-> write
+  classDef default fill:#ffffff,stroke:#d6d3d1,color:#1c1917
+  classDef hot fill:#fff1e6,stroke:#ea580c,stroke-width:2px,color:#7c2d12
+  classDef good fill:#ecfdf5,stroke:#15935a,color:#064e3b
+  class xp,next good
+  class write hot

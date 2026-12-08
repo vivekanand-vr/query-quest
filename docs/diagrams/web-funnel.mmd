@@ -1,0 +1,9 @@
+flowchart LR
+  s0["<b>page_view</b><br/>1,600 sessions<br/><small>100% of sessions</small>"]
+  s1["<b>add_to_cart</b><br/>608 sessions<br/><small>38% of sessions</small>"]
+  s2["<b>checkout</b><br/>373 sessions<br/><small>23% of sessions</small>"]
+  s3["<b>purchase</b><br/>226 sessions<br/><small>14% of sessions</small>"]
+  s0 -- "38% continue" --> s1
+  s1 -- "61% continue" --> s2
+  s2 -- "61% continue" --> s3
+  classDef default fill:#fff7ed,stroke:#ea580c,color:#1c1917

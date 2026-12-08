@@ -1,0 +1,30 @@
+flowchart TD
+  start(["You press Run &amp; check"]) --> copyA["Make a fresh copy<br/>of the database"]
+  start --> copyB["Make another<br/>fresh copy"]
+  copyA --> yours["Run YOUR SQL"]
+  copyB --> official["Run the official<br/>solution"]
+  yours --> dml1{"Does the challenge<br/>change data?"}
+  official --> dml2{"Does the challenge<br/>change data?"}
+  dml1 -- yes --> chk1["Run the check query<br/>to read the table"]
+  dml2 -- yes --> chk2["Run the check query<br/>to read the table"]
+  dml1 -- no --> resA[/"Your result"/]
+  chk1 --> resA
+  dml2 -- no --> resB[/"Expected result"/]
+  chk2 --> resB
+  resA --> cmp
+  resB --> cmp
+  cmp["Compare<br/><small>numbers rounded to 2 decimals<br/>rows sorted unless order matters<br/>column names ignored</small>"]
+  cmp --> c1{"Same number<br/>of columns?"}
+  c1 -- no --> bad["Not quite + the reason"]
+  c1 -- yes --> c2{"Same number<br/>of rows?"}
+  c2 -- no --> bad
+  c2 -- yes --> c3{"Same values<br/>(and order, if required)?"}
+  c3 -- no --> bad
+  c3 -- yes --> ok(["Correct: XP, streak,<br/>unlocks, all solutions shown"])
+  classDef default fill:#ffffff,stroke:#d6d3d1,color:#1c1917
+  classDef good fill:#ecfdf5,stroke:#15935a,stroke-width:2px,color:#064e3b
+  classDef badc fill:#fef2f2,stroke:#dc2626,color:#7f1d1d
+  classDef hot fill:#fff1e6,stroke:#ea580c,stroke-width:2px,color:#7c2d12
+  class ok good
+  class bad badc
+  class start,cmp hot

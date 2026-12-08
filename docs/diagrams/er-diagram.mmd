@@ -1,0 +1,117 @@
+erDiagram
+  customers["customers (250 rows)"] {
+    INTEGER customer_id PK
+    TEXT first_name
+    TEXT last_name
+    TEXT email
+    TEXT phone
+    TEXT gender
+    TEXT birth_date
+    TEXT city
+    TEXT country
+    TEXT signup_date
+    TEXT loyalty_tier
+    INTEGER referred_by FK
+  }
+  orders["orders (1,780 rows)"] {
+    INTEGER order_id PK
+    INTEGER customer_id FK
+    TEXT order_date
+    TEXT status
+    TEXT coupon_code
+    REAL shipping_fee
+    TEXT shipping_city
+    TEXT shipping_country
+    TEXT delivered_date
+  }
+  order_items["order_items (3,414 rows)"] {
+    INTEGER order_item_id PK
+    INTEGER order_id FK
+    INTEGER product_id FK
+    INTEGER quantity
+    REAL unit_price
+    REAL discount
+  }
+  products["products (58 rows)"] {
+    INTEGER product_id PK
+    TEXT name
+    INTEGER category_id FK
+    INTEGER supplier_id FK
+    TEXT brand
+    REAL price
+    REAL cost
+    INTEGER stock_qty
+    TEXT launch_date
+    INTEGER is_active
+    REAL weight_kg
+  }
+  categories["categories (18 rows)"] {
+    INTEGER category_id PK
+    TEXT name
+    INTEGER parent_category_id FK
+  }
+  suppliers["suppliers (11 rows)"] {
+    INTEGER supplier_id PK
+    TEXT name
+    TEXT country
+    REAL rating
+  }
+  payments["payments (1,982 rows)"] {
+    INTEGER payment_id PK
+    INTEGER order_id FK
+    TEXT payment_date
+    TEXT method
+    REAL amount
+    TEXT status
+  }
+  reviews["reviews (566 rows)"] {
+    INTEGER review_id PK
+    INTEGER product_id FK
+    INTEGER customer_id FK
+    INTEGER rating
+    TEXT review_text
+    TEXT review_date
+  }
+  coupons["coupons (8 rows)"] {
+    TEXT coupon_code PK
+    INTEGER discount_pct
+    TEXT valid_from
+    TEXT valid_to
+    REAL min_order_value
+  }
+  employees["employees (30 rows)"] {
+    INTEGER employee_id PK
+    TEXT first_name
+    TEXT last_name
+    TEXT email
+    TEXT job_title
+    TEXT department
+    INTEGER manager_id FK
+    TEXT hire_date
+    INTEGER salary
+    TEXT city
+  }
+  web_events["web_events (5,154 rows)"] {
+    INTEGER event_id PK
+    TEXT session_id
+    INTEGER customer_id FK
+    INTEGER product_id FK
+    TEXT event_type
+    TEXT event_time
+    TEXT device
+    TEXT traffic_source
+  }
+  customers ||--o{ orders : "places"
+  orders ||--|{ order_items : "contains"
+  products ||--o{ order_items : "sold as"
+  orders ||--o{ payments : "paid with"
+  categories ||--o{ products : "groups"
+  suppliers |o--o{ products : "supplies"
+  customers ||--o{ reviews : "writes"
+  products ||--o{ reviews : "receives"
+  coupons |o..o{ orders : "applied to"
+  customers |o--o{ customers : "referred"
+  categories |o--o{ categories : "parent of"
+  employees |o--o{ employees : "manages"
+  customers |o--o{ web_events : "generates"
+  products |o--o{ web_events : "shown in"

@@ -1,0 +1,234 @@
+# How QueryQuest works
+
+QueryQuest is a single web page. There's no server, no build step and nothing to install: open `play.html` and everything runs inside your browser, including a real SQLite database.
+
+This document explains the moving parts, in the order they come into play.
+
+- [1. The big picture](#1-the-big-picture)
+- [2. A real database engine inside the page](#2-a-real-database-engine-inside-the-page)
+- [3. The data](#3-the-data)
+- [4. The content: worlds, lessons and challenges](#4-the-content-worlds-lessons-and-challenges)
+- [5. Checking your answer](#5-checking-your-answer)
+- [6. The game layer](#6-the-game-layer)
+- [7. Look and feel](#7-look-and-feel)
+- [8. Quality checks](#8-quality-checks)
+- [9. Common tasks](#9-common-tasks)
+- [10. Regenerating the diagrams](#10-regenerating-the-diagrams)
+
+---
+
+## 1. The big picture
+
+![Architecture of QueryQuest](images/architecture.png)
+
+Two things happen at different times:
+
+- **Once, on your computer:** `data/build_dataset.py` generates the ShopVerse store and writes it in three formats.
+- **Every time you open the page:** the browser loads the SQLite engine, builds the database from `app/data.js`, loads the 13 worlds, and starts the game.
+
+---
+
+## 2. A real database engine inside the page
+
+| File | What it is |
+|---|---|
+| `app/vendor/sql-wasm.js` | **sql.js**: the actual SQLite engine (version 3.54), compiled to WebAssembly so it runs in a browser |
+| `app/vendor/sql-wasm-binary.js` | The engine's binary, stored as text |
+
+Browsers normally refuse to load a WebAssembly file when a page is opened by double-clicking it (a `file://` address). Storing the binary as text inside a normal script file gets around that. This is why QueryQuest works offline without a web server.
+
+Because it is real SQLite, everything you write is real SQL: CTEs, recursive queries, window functions, `RIGHT` / `FULL JOIN`, UPSERT and JSON all work exactly as they would in any SQLite tool.
+
+---
+
+## 3. The data
+
+`data/build_dataset.py` creates **ShopVerse**, an online store with 11 tables and about 13,000 rows covering January 2023 to December 2025. It uses a fixed random seed, so every run produces exactly the same data. It writes:
+
+| Output | Used for |
+|---|---|
+| `data/shopverse.db` | Opening the data in DB Browser for SQLite, VS Code extensions or any SQLite tool |
+| `data/shopverse.sql` | The same data as plain SQL (schema + INSERT statements) |
+| `app/data.js` | The same SQL, embedded for the browser |
+
+### The database
+
+![ShopVerse database diagram](images/er-diagram.png)
+
+How to read it: each box is a table with its columns. **PK** marks a primary key and **FK** a foreign key. On the lines, a single bar means "exactly one", a circle means "zero or…", and the three-pronged "crow's foot" means "many". For example, one customer places zero or many orders. The dotted line between `coupons` and `orders` is a link the database does not enforce: some orders use coupon codes that don't exist in `coupons`, on purpose.
+
+### Orders and payments
+
+![Order statuses and payment outcomes](images/order-lifecycle.png)
+
+An order moves through `processing → shipped → delivered`, and can end up `cancelled` or `returned`. Payments are stored separately, so one order can have no payment, one, or several (a failed attempt then a success, a split payment, or a refund).
+
+### The category tree
+
+![Category hierarchy](images/category-tree.png)
+
+`categories.parent_category_id` points to the parent category, making a 3-level tree. "Gaming" has no products, which is useful for LEFT JOIN exercises. World 9 walks this tree with a recursive CTE.
+
+### The org chart
+
+![Employee hierarchy](images/org-chart.png)
+
+`employees.manager_id` points to each person's manager. It's used for self joins (World 6) and recursive queries (World 9).
+
+### The website funnel
+
+![Website funnel](images/web-funnel.png)
+
+`web_events` holds website clicks from July to December 2025. Each session moves through some of `page_view → add_to_cart → checkout → purchase`. World 12 builds this funnel in SQL.
+
+### Mess, on purpose
+
+Real data is messy, so ShopVerse is too. These cases each appear in at least one challenge:
+
+| Mess | Where |
+|---|---|
+| Missing values (NULLs) | `customers.phone`, `birth_date`, `loyalty_tier`; `reviews.review_text`; `products.weight_kg` for digital goods |
+| Duplicate accounts | 3 customers signed up twice with the same email in different capitals |
+| Dirty text | Emails with CAPITALS and extra spaces; an apostrophe in `O'Brien` |
+| Missing relationships | 58 customers never ordered; 6 products never sold; a category ("Gaming") with no products |
+| Broken references | Orders using the coupon code `OLDCODE50`, which isn't in `coupons` |
+| Payment edge cases | Failed attempts, split payments, refunds, pending cash on delivery, cancelled orders with no payment |
+| Changing prices | `order_items.unit_price` (what was paid) differs from `products.price` (today's price) for 2023 orders |
+| Seasonality | More orders in November and December, and a Black Friday spike in 2025 |
+| Suspicious reviews | A few reviews from customers who never bought the product |
+
+---
+
+## 4. The content: worlds, lessons and challenges
+
+Each world is one file in `app/worlds/`, from `w00-intro.js` to `w12-boss.js`. Each one calls `SQLG.world({...})`, which adds it to a small registry in `app/worlds.js`.
+
+A world file contains:
+
+| Field | What it is |
+|---|---|
+| `id`, `title`, `icon`, `tagline`, `keywords` | What the map shows. `icon` is a Lucide icon name |
+| `lesson` | HTML. Code inside `<pre class="sql">` gets a **Run** button; `<pre class="sql norun">` is for syntax templates that aren't runnable |
+| `challenges` | The list of challenges |
+
+Each challenge has:
+
+| Field | What it is |
+|---|---|
+| `id`, `title`, `difficulty` | `difficulty` is 1 Easy, 2 Medium, 3 Hard or 4 Boss |
+| `prompt` | The question, in HTML. It names the exact output columns |
+| `hint` | One hint, or a list of hints shown one at a time |
+| `ordered` | `true` if the row order must match |
+| `solutions` | One or more `{ label, sql, note }`. The first one defines the expected result |
+| `traps` | Optional common wrong answers. The test script makes sure each one is rejected |
+| `setup`, `check` | For challenges that change data: `setup` runs first, and `check` is a query that reads the resulting table |
+| `explain` | Optional extra explanation shown with the solutions |
+
+To add or change content, you only edit these files.
+
+---
+
+## 5. Checking your answer
+
+![How an answer is checked](images/answer-check.png)
+
+`app/checker.js` does the grading. When you press **Run & check**:
+
+1. Your SQL runs on a **fresh copy** of the database. If the challenge changes data, the `check` query then reads the table, and that becomes your result.
+2. The first official solution runs the same way on another fresh copy, giving the expected result.
+3. The two results are compared:
+   - the number of columns and their order must match (column **names** are ignored)
+   - the number of rows must match
+   - numbers are rounded to 2 decimal places, so tiny floating-point differences don't fail you
+   - rows are sorted before comparing, unless the challenge says order matters
+4. You see **Correct**, or a specific reason such as "Expected 12 rows, you returned 15" or "Right rows, wrong order. Check your ORDER BY."
+
+Any query that returns the right result passes, so you never have to match the official wording. And because every run starts from a fresh copy, a `DELETE` in one challenge can never affect another.
+
+---
+
+## 6. The game layer
+
+![The game loop](images/game-loop.png)
+
+`app/app.js` handles everything you see and click.
+
+| Feature | How it works |
+|---|---|
+| **Navigation** | The address ends in a short code: `#/map`, `#/w/6/lesson`, `#/w/6/c/w6-03`, `#/sandbox`. Refreshing and the Back button work |
+| **XP** | Easy 10, Medium 20, Hard 35, Boss 60. A hint halves it. Revealing the solution gives 0, but you can still solve it to mark it done |
+| **Ranks** | Rookie → Query Cadet → Data Explorer → Filter Fighter → Aggregation Ace → Join Ninja → Subquery Sage → Window Wizard → SQL Grandmaster, based on the share of total XP earned (Grandmaster at 90%) |
+| **Unlocking** | Solving 60% of a world unlocks the next. "Unlock all worlds" on the map skips this |
+| **Streak** | Days in a row with at least one solve |
+| **Practice** | Picks a random challenge from the unlocked worlds, preferring unsolved ones |
+| **Sandbox** | One long-lived database copy that keeps your changes until **Reset database** |
+| **Schema panel** | Built by asking SQLite to describe its own tables, so it always matches the real data |
+| **Saving** | Progress, hints used, unfinished queries and the theme are stored in the browser (`localStorage`, keys `queryquest.v1` and `queryquest.theme`). Export and Import save them to a file and load them back |
+
+Browsers keep saved data separately for each page location. If you move or rename the folder, export your progress first and import it again afterwards.
+
+---
+
+## 7. Look and feel
+
+- `app/style.css` defines every colour once for the dark theme and once for the light theme. Switching themes swaps those definitions; nothing else changes.
+- **Dark:** near-black warm greys with an orange accent (`#ff7a1a`). **Light:** warm off-white with a deeper orange (`#ea580c`). In both, mint green means success, soft blue means information, amber is a warning and red an error.
+- On the first visit the theme follows your system setting. The sun / moon button switches it and remembers the choice.
+- Icons come from a small local bundle of [Lucide](https://lucide.dev) icons, `app/vendor/icons.js`.
+- Below 860px wide the challenge list collapses. Below 720px the navigation shows icons only, the Run button spans the full width, and the editor uses 16px text so iPhones don't zoom in when you tap it.
+
+---
+
+## 8. Quality checks
+
+`tools/verify.js` checks the content. Run it after editing any world file:
+
+```bash
+node tools/verify.js        # every world
+node tools/verify.js 6 10   # only worlds 6 and 10
+```
+
+It:
+
+1. runs every solution to every challenge
+2. checks that every alternative solution gives exactly the same result as the first
+3. runs each first solution again with SQLite told to read rows in reverse order (`PRAGMA reverse_unordered_selects`). If the result changes, the answer depends on luck, for example ties under `LIMIT`, and the prompt needs a tie-breaker
+4. checks that every trap is rejected
+5. runs every example in every lesson
+6. warns about challenges that return 0 rows, or say order matters but have no `ORDER BY`
+
+It ends with a line such as `182 challenges checked · 0 errors · 0 warnings`.
+
+---
+
+## 9. Common tasks
+
+| I want to… | Do this |
+|---|---|
+| Add a challenge | Add an object to the `challenges` list of a world file, then run `node tools/verify.js <world id>` |
+| Add a world | Create `app/worlds/wNN-name.js`, add a `<script>` line for it in `play.html`, then run the verifier |
+| Change the data | Edit `data/build_dataset.py`, run `python data/build_dataset.py`, then `node tools/verify.js`. Some challenges may need new wording if the numbers change |
+| Use the data elsewhere | Open `data/shopverse.db` in any SQLite tool, or load `data/shopverse.sql` |
+| Reset my progress | Map → **Reset** |
+| Move progress to another browser | Map → **Export progress**, then **Import** in the other browser |
+
+---
+
+## 10. Regenerating the diagrams
+
+The images in `docs/images/` are drawn from [Mermaid](https://mermaid.js.org) sources in `docs/diagrams/`.
+
+- `architecture`, `answer-check` and `game-loop` are written by hand.
+- `er-diagram`, `category-tree`, `org-chart`, `web-funnel` and `order-lifecycle` are generated from the database, so they always show the real tables and numbers:
+
+```bash
+python tools/diagram_sources.py
+```
+
+To turn the `.mmd` sources into PNG images, use the Mermaid command-line tool (needs Node.js; the first run downloads it):
+
+```bash
+npx -p @mermaid-js/mermaid-cli mmdc -i docs/diagrams/er-diagram.mmd -o docs/images/er-diagram.png -b white -s 2
+```
+
+GitHub also shows `.mmd` content directly if you paste it into a Markdown code block marked `mermaid`.

@@ -1,0 +1,26 @@
+flowchart LR
+  placed(["Order placed"]) --> processing["processing<br/><small>9 orders</small>"]
+  processing --> shipped["shipped<br/><small>17 orders</small>"]
+  shipped --> delivered["delivered<br/><small>1,507 orders · delivered_date set</small>"]
+  delivered --> returned["returned<br/><small>105 orders · refund payment</small>"]
+  processing --> cancelled["cancelled<br/><small>142 orders</small>"]
+  subgraph pays["payments rows (1,982)"]
+    direction TB
+    ps["success: 1,724"]
+    pf["failed: 151"]
+    pr["refunded: 105"]
+    pp["pending (cash on delivery): 2"]
+  end
+  delivered -.-> ps
+  returned -.-> pr
+  cancelled -.-> pf
+  note["75 orders have no payment row at all<br/><small>half of the cancelled orders</small>"]
+  cancelled -.-> note
+  classDef default fill:#ffffff,stroke:#d6d3d1,color:#1c1917
+  classDef good fill:#ecfdf5,stroke:#15935a,color:#064e3b
+  classDef badc fill:#fef2f2,stroke:#dc2626,color:#7f1d1d
+  classDef warn fill:#fffbeb,stroke:#b45309,color:#78350f
+  class delivered,ps good
+  class cancelled,pf badc
+  class returned,pr,note warn
+  style pays fill:#fafaf9,stroke:#e7e5e4
