@@ -1,11 +1,12 @@
 // Verifies every world: solutions run, alternative solutions agree, results are deterministic,
-// lesson examples run.   Usage:  node tools/verify.js [worldId ...]
+// lesson examples run, and "Explain my query" reproduces every SELECT solution.   Usage:  node tools/verify.js [worldId ...]
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const ROOT = path.resolve(__dirname, "..");
 const initSqlJs = require(path.join(ROOT, "app/vendor/sql-wasm.js"));
 const Checker = require(path.join(ROOT, "app/checker.js"));
+const Explain = require(path.join(ROOT, "app/explain.js"));
 
 const ctx = { window: {}, globalThis: {} };
 ctx.window = ctx;
@@ -27,7 +28,7 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
   const bytes = base.export();
   const fresh = () => new SQL.Database(bytes);
 
-  let errors = 0, warnings = 0, total = 0;
+  let errors = 0, warnings = 0, total = 0, explained = 0, explainable = 0;
   const err = (where, msg) => { errors++; console.log(`  ✗ ${where}: ${msg}`); };
   const warn = (where, msg) => { warnings++; console.log(`  ⚠ ${where}: ${msg}`); };
   const ids = new Set();
@@ -88,6 +89,25 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
           if (!c.ok) err(where, `solution ${i + 1} disagrees with solution 1: ${c.reason}`);
         } catch (e) { err(where, `solution ${i + 1} fails: ${e.message}`); }
       });
+      // "Explain my query": every step runs, and the last step gives the solution's own result
+      ch.solutions.forEach((s, i) => {
+        const p = Explain.plan(s.sql);
+        if (!p.ok) return;
+        explainable++;
+        const db = fresh();
+        try {
+          if (ch.setup) db.exec(ch.setup);
+          const own = Checker.runAll(db, s.sql).result;
+          Explain.run(db, p, { keep: Infinity });
+          const bad = p.steps.find((st) => st.error);
+          if (bad) return warn(where, `explain step "${bad.title}" of solution ${i + 1} fails: ${bad.error}`);
+          const last = p.steps[p.steps.length - 1].result;
+          const c = Checker.compare(own, last, !!ch.ordered);
+          if (!c.ok) return err(where, `explain's last step differs from solution ${i + 1}: ${c.reason}`);
+          explained++;
+        } catch (e) { err(where, `explain crashed on solution ${i + 1}: ${e.message}`); }
+        finally { db.close(); }
+      });
       // also check that each wrong answer in 'traps' is rejected (optional field)
       (ch.traps || []).forEach((t, i) => {
         try {
@@ -97,6 +117,7 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
       });
     }
   }
-  console.log(`\n${total} challenges checked · ${errors} errors · ${warnings} warnings`);
+  console.log(`\nExplain: ${explained} of ${explainable} SELECT solutions split into steps that reproduce their result`);
+  console.log(`${total} challenges checked · ${errors} errors · ${warnings} warnings`);
   process.exit(errors ? 1 : 0);
 })();

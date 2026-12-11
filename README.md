@@ -27,10 +27,10 @@ Your progress is saved in the browser (localStorage). Use **Export progress** on
 
 1. **Open a world → read the lesson.** Press **Run** on every example and change it a little. Breaking things on purpose is the fastest way to learn.
 2. **Do the challenges in order.** Write your query in the editor and press **Ctrl+Enter**. The game compares your result with the correct one: same columns in the same order, same rows. Column names don't matter. Row order matters only when the challenge says so.
-3. **Stuck?** First click **Expected** to see the expected output (it's free). Then **Hint** (it halves the XP). **Solution** gives 0 XP, but you still learn.
+3. **Stuck?** A wrong answer shows, row by row, which rows are **missing** and which are **extra** (or where the order goes wrong). Click **Explain** to see the rows after each step of your query: FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT. Then **Expected** shows the expected output (free), **Hint** halves the XP, and **Solution** gives 0 XP, but you still learn.
 4. **After every solve, read all the solutions.** Each one shows a different technique: `IN` vs `OR`, `JOIN` vs `EXISTS`, CTE vs subquery, window vs self-join. This is the most valuable part.
-5. **Practice** every day for 10 minutes: it picks random challenges from what you've unlocked. Re-solving from memory beats re-reading.
-6. **Sandbox** is a free database to play with: try `DELETE`, `DROP`, anything. **Reset database** restores it.
+5. **Practice** every day for 10 minutes. It brings back solved challenges when they are due (spaced repetition): the ones you needed a hint or the solution for come back sooner, the ones you solve cleanly come back later and later (1, 3, 7, 14, 30, 60 days). A badge on **Practice** shows how many are due; when none are, it picks a new challenge. Re-solving from memory beats re-reading.
+6. **Sandbox** is a free database to play with: try `DELETE`, `DROP`, anything. **Reset database** restores it. **Explain** works here too.
 7. **Schema** (top bar) shows every table and column at any time.
 
 | Difficulty | XP | | Rank | needs |
@@ -174,11 +174,6 @@ You'll learn standard SQL. When you move to another database, these are the thin
 ## 8. Planned features
 
 Ideas for future versions, in rough order of priority.
-
-### Learn faster
-- **Spaced-repetition Practice:** bring back challenges you needed a hint for, revealed, or solved a long time ago, instead of picking at random.
-- **Row-level feedback on wrong answers:** show exactly which rows are missing or extra, side by side with the expected result.
-- **"Explain my query" view:** show the intermediate result after each step (FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY), to make JOINs and GROUP BY easier to understand.
 
 ### Better editor
 - Autocomplete for table names, column names and keywords (for example CodeMirror 6, bundled for offline use).

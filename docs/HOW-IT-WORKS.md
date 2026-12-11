@@ -142,6 +142,22 @@ To add or change content, you only edit these files.
    - numbers are rounded to 2 decimal places, so tiny floating-point differences don't fail you
    - rows are sorted before comparing, unless the challenge says order matters
 4. You see **Correct**, or a specific reason such as "Expected 12 rows, you returned 15" or "Right rows, wrong order. Check your ORDER BY."
+5. On a wrong answer, `Checker.diff` matches the two results row by row (as a multiset, so duplicates count) and the page shows the rows **missing** from yours next to the rows that are **extra**. When both lists are the same length, the rows are lined up and the cells that differ are underlined, which makes rounding or a wrong column easy to spot. If the rows are right but the order isn't, it shows both orders from the first row that differs; if the column count is wrong, it shows the first rows of each.
+
+### Explain my query
+
+`app/explain.js` splits one `SELECT` into the steps SQL logically runs it in, and builds a query for each one:
+
+| Step | Query it runs |
+|---|---|
+| `WITH name` (each CTE) | `WITH … SELECT * FROM name` |
+| `FROM` and each `JOIN` | `SELECT * FROM t1`, then `… JOIN t2 ON …`, and so on |
+| `WHERE` | `SELECT * FROM … WHERE …` |
+| `GROUP BY` / `HAVING` | the grouping columns plus `COUNT(*) AS "rows in group"` |
+| `SELECT` | the full query without `ORDER BY` and `LIMIT` |
+| `ORDER BY`, `LIMIT` | the query up to that clause |
+
+It finds the clauses with a small tokenizer that ignores anything inside brackets, strings or comments. `GROUP BY 1` is replaced by the first select item, and when a step fails because it uses a select-list alias (SQLite allows that in `WHERE`, `GROUP BY` and `HAVING`), it retries with the alias replaced by its expression. Each step keeps at most 200 rows and counts up to 100,000, so a big intermediate result (a comma join, say) shows as "100000+ rows" instead of freezing the page. `UNION` / `INTERSECT` / `EXCEPT` and data-changing statements are not split; the page says so.
 
 Any query that returns the right result passes, so you never have to match the official wording. And because every run starts from a fresh copy, a `DELETE` in one challenge can never affect another.
 
@@ -155,15 +171,15 @@ Any query that returns the right result passes, so you never have to match the o
 
 | Feature | How it works |
 |---|---|
-| **Navigation** | The address ends in a short code: `#/map`, `#/w/6/lesson`, `#/w/6/c/w6-03`, `#/sandbox`. Refreshing and the Back button work |
+| **Navigation** | The address ends in a short code: `#/map`, `#/w/6/lesson`, `#/w/6/c/w6-03`, `#/w/6/c/w6-03/review`, `#/sandbox`. Refreshing and the Back button work |
 | **XP** | Easy 10, Medium 20, Hard 35, Boss 60. A hint halves it. Revealing the solution gives 0, but you can still solve it to mark it done |
 | **Ranks** | Rookie → Query Cadet → Data Explorer → Filter Fighter → Aggregation Ace → Join Ninja → Subquery Sage → Window Wizard → SQL Grandmaster, based on the share of total XP earned (Grandmaster at 90%) |
 | **Unlocking** | Solving 60% of a world unlocks the next. "Unlock all worlds" on the map skips this |
 | **Streak** | Days in a row with at least one solve |
-| **Practice** | Picks a random challenge from the unlocked worlds, preferring unsolved ones |
+| **Practice** | Spaced repetition with Leitner boxes. Every solved challenge sits in a box that says when it comes back: 1, 3, 7, 14, 30 or 60 days. A first solve starts in box 0 if you revealed the solution, 1 if you used a hint, 2 otherwise. In a review the editor starts empty and the solutions stay hidden; a clean solve moves the challenge up a box, a solve after wrong tries keeps its box, and a hint or the solution sends it back to box 0. Practice opens the most urgent review (lowest box, then most overdue); with nothing due it picks a random unsolved challenge, and with none of those, the review due soonest. The badge on Practice and the map show how many are due. Challenges solved before reviews existed are scheduled from their original solve date |
 | **Sandbox** | One long-lived database copy that keeps your changes until **Reset database** |
 | **Schema panel** | Built by asking SQLite to describe its own tables, so it always matches the real data |
-| **Saving** | Progress, hints used, unfinished queries and the theme are stored in the browser (`localStorage`, keys `queryquest.v1` and `queryquest.theme`). Export and Import save them to a file and load them back |
+| **Saving** | Progress, hints used, review schedule, unfinished queries and the theme are stored in the browser (`localStorage`, keys `queryquest.v1` and `queryquest.theme`). Export and Import save them to a file and load them back |
 
 Browsers keep saved data separately for each page location. If you move or rename the folder, export your progress first and import it again afterwards.
 
@@ -196,6 +212,7 @@ It:
 4. checks that every trap is rejected
 5. runs every example in every lesson
 6. warns about challenges that return 0 rows, or say order matters but have no `ORDER BY`
+7. runs **Explain** on every `SELECT` solution and checks that every step runs and the last step gives the same result as the solution itself
 
 It ends with a line such as `182 challenges checked · 0 errors · 0 warnings`.
 

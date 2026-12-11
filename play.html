@@ -21,7 +21,7 @@
     <nav class="nav" aria-label="Main">
       <button data-nav="map" data-icon="map">Map</button>
       <button data-nav="sandbox" data-icon="flask-conical">Sandbox</button>
-      <button id="practiceBtn" data-icon="shuffle" title="Random challenge from what you have unlocked">Practice</button>
+      <button id="practiceBtn" data-icon="shuffle" title="Review solved challenges when they're due, otherwise a new one">Practice<span id="dueBadge" class="badge hidden"></span></button>
       <button id="schemaBtn" data-icon="database">Schema</button>
     </nav>
     <div class="stats">
@@ -49,6 +49,7 @@
   <script src="app/vendor/sql-wasm-binary.js"></script>
   <script src="app/data.js"></script>
   <script src="app/checker.js"></script>
+  <script src="app/explain.js"></script>
   <script src="app/worlds.js"></script>
   <script src="app/worlds/w00-intro.js"></script>
   <script src="app/worlds/w01-select.js"></script>

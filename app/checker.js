@@ -63,7 +63,28 @@
     return { ok: true };
   }
 
-  const api = { runAll, compare, norm };
+  // Row-level difference between two results with the same number of columns.
+  // missing: indexes of expected rows your result lacks; extra: indexes of your rows that shouldn't be there.
+  // Rows are matched as a multiset, so a duplicated row counts once per copy.
+  // firstMisplaced: for ordered challenges with the same rows, the first position that differs.
+  function diff(expected, actual) {
+    const ev = expected.values.map(rowKey), av = actual.values.map(rowKey);
+    const pool = new Map();
+    ev.forEach((k, i) => { if (!pool.has(k)) pool.set(k, []); pool.get(k).push(i); });
+    const extra = [];
+    av.forEach((k, i) => {
+      const left = pool.get(k);
+      if (left && left.length) left.shift(); else extra.push(i);
+    });
+    const missing = [];
+    for (const idx of pool.values()) missing.push(...idx);
+    missing.sort((a, b) => a - b);
+    let firstMisplaced = -1;
+    if (!missing.length && !extra.length) firstMisplaced = ev.findIndex((k, i) => k !== av[i]);
+    return { missing, extra, firstMisplaced };
+  }
+
+  const api = { runAll, compare, diff, norm };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Checker = api;
 })(this);

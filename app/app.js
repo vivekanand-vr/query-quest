@@ -50,7 +50,7 @@
 
   // ------------------------------------------------------------------- state
   const state = Object.assign(
-    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "" },
+    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", review: {} },
     JSON.parse(localStorage.getItem(STORE) || "{}")
   );
   const save = () => localStorage.setItem(STORE, JSON.stringify(state));
@@ -82,7 +82,59 @@
     return n;
   }
 
+  // ------------------------------------------------------ spaced repetition
+  // Leitner boxes: each solved challenge sits in a box that says how many days until it comes back.
+  // A clean re-solve moves it up a box, a re-solve after wrong tries keeps it, and using a hint or
+  // the solution sends it back to box 0.
+  const BOX_DAYS = [1, 3, 7, 14, 30, 60];
+  const DAY = 864e5;
+  const firstBox = (id) => (state.revealed[id] ? 0 : state.hints[id] ? 1 : 2);
+  function reviewOf(id) {
+    if (state.review[id]) return state.review[id];
+    const s = state.solved[id];
+    if (!s) return null;
+    // Solved before reviews existed: schedule from the original solve.
+    const at = s.at || Date.now(), box = firstBox(id);
+    return { box, due: at + BOX_DAYS[box] * DAY, last: at };
+  }
+  function schedule(id, box) {
+    state.review[id] = { box, due: Date.now() + BOX_DAYS[box] * DAY, last: Date.now() };
+    return BOX_DAYS[box];
+  }
+  function reviewable() {
+    return allChallenges.filter((c) => state.solved[c.id] && isUnlocked(c.world)).map((c) => ({ c, r: reviewOf(c.id) }));
+  }
+  // Most urgent first: lowest box (weakest), then the longest overdue.
+  function dueList() {
+    const now = Date.now();
+    return reviewable().filter((x) => x.r.due <= now).sort((a, b) => a.r.box - b.r.box || a.r.due - b.r.due).map((x) => x.c);
+  }
+  const days = (n) => `${n} day${n === 1 ? "" : "s"}`;
+  function ago(ms) {
+    const d = Math.floor((Date.now() - ms) / DAY);
+    return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
+  }
+  function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+  function practice() {
+    const due = dueList();
+    if (due.length) return go(`#/w/${due[0].world.id}/c/${due[0].id}/review`);
+    const unsolved = allChallenges.filter((c) => isUnlocked(c.world) && !state.solved[c.id]);
+    if (unsolved.length) {
+      const c = unsolved[Math.floor(Math.random() * unsolved.length)];
+      return go(`#/w/${c.world.id}/c/${c.id}`);
+    }
+    const soonest = reviewable().sort((a, b) => a.r.due - b.r.due)[0];
+    if (!soonest) return toast("Solve a few challenges first", "lock");
+    toast("Nothing is due. Here's the review that's due soonest.", "rotate-ccw");
+    go(`#/w/${soonest.c.world.id}/c/${soonest.c.id}/review`);
+  }
+
   function renderStats() {
+    const due = dueList().length;
+    const badge = $("#dueBadge");
+    badge.textContent = due > 99 ? "99+" : due;
+    badge.classList.toggle("hidden", !due);
+    $("#practiceBtn").title = due ? `${due} challenge${due === 1 ? "" : "s"} due for review` : "Review solved challenges when they're due, otherwise a new one";
     const xp = xpNow();
     const frac = xp / totalXP;
     let idx = 0;
@@ -133,16 +185,95 @@
   };
   const fb = (kind, iconName, html) => `<div class="feedback ${kind}">${I(iconName)}<div>${html}</div></div>`;
 
+  const cellHTML = (v, cls = "") =>
+    v === null ? `<td class="null ${cls}">NULL</td>`
+      : typeof v === "number" ? `<td class="num ${cls}">${esc(+v.toFixed(6))}</td>`
+        : `<td class="${cls}" title="${esc(v)}">${esc(v)}</td>`;
+  // rows: [{ values, cls?, marks? (indexes of cells to highlight), n? (row number shown on the left) }]
+  function gridHTML(columns, rows, numbered) {
+    let h = `<div class="table-wrap"><table class="result"><thead><tr>${numbered ? "<th class=\"rn\">#</th>" : ""}${columns.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>`;
+    for (const r of rows)
+      h += `<tr class="${r.cls || ""}">${numbered ? `<td class="rn">${r.n ?? ""}</td>` : ""}${r.values.map((v, i) => cellHTML(v, r.marks && r.marks.has(i) ? "mark" : "")).join("")}</tr>`;
+    if (!rows.length) h += `<tr><td class="null" colspan="${columns.length + (numbered ? 1 : 0)}">no rows</td></tr>`;
+    return h + "</tbody></table></div>";
+  }
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  // res may carry rows/more when only part of a large result was kept (see Explain.run).
   function tableHTML(res, max = 300) {
     if (!res) return `<div class="result-meta">Statement executed. It returned no table.</div>`;
-    const rows = res.values.slice(0, max);
-    const n = res.values.length, c = res.columns.length;
-    let h = `<div class="result-meta">${n} row${n === 1 ? "" : "s"} · ${c} column${c === 1 ? "" : "s"}${n > max ? ` · showing first ${max}` : ""}</div>`;
-    h += `<div class="table-wrap"><table class="result"><thead><tr>${res.columns.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>`;
-    for (const r of rows)
-      h += "<tr>" + r.map((v) => v === null ? `<td class="null">NULL</td>` : typeof v === "number" ? `<td class="num">${esc(+v.toFixed(6))}</td>` : `<td title="${esc(v)}">${esc(v)}</td>`).join("") + "</tr>";
-    if (!rows.length) h += `<tr><td class="null" colspan="${c}">no rows</td></tr>`;
-    return h + "</tbody></table></div>";
+    const total = res.rows ?? res.values.length, shown = Math.min(max, res.values.length), c = res.columns.length;
+    const h = `<div class="result-meta">${total}${res.more ? "+" : ""} row${total === 1 && !res.more ? "" : "s"} · ${plural(c, "column")}${shown < total ? ` · showing first ${shown}` : ""}</div>`;
+    return h + gridHTML(res.columns, res.values.slice(0, max).map((values) => ({ values })));
+  }
+
+  // ------------------------------------------------- row-level feedback
+  // Shown under "Not quite": which rows are missing or extra, next to each other.
+  function diffHTML(exp, act, ordered) {
+    if (!exp || !act) return "";
+    const SHOW = 50;
+    const head = (t, n, cls) => `<div class="diff-title ${cls}">${t}<span>${n}</span></div>`;
+    if (exp.columns.length !== act.columns.length) {
+      const pick = (r) => r.values.slice(0, 5).map((values) => ({ values }));
+      return `<div class="diff-wrap"><div class="diff-intro">The columns don't line up yet. Compare the first rows:</div><div class="diff-grid">
+        <div>${head("Expected", plural(exp.columns.length, "column"), "")}${gridHTML(exp.columns, pick(exp))}</div>
+        <div>${head("Yours", plural(act.columns.length, "column"), "")}${gridHTML(act.columns, pick(act))}</div></div></div>`;
+    }
+    const d = Checker.diff(exp, act);
+    if (d.firstMisplaced >= 0) {
+      // Same rows, different order: show the first place where they part ways.
+      const from = Math.max(0, d.firstMisplaced - 1), to = Math.min(exp.values.length, d.firstMisplaced + 6);
+      const slice = (res) => res.values.slice(from, to).map((values, k) => ({ values, n: from + k + 1, cls: from + k === d.firstMisplaced ? "row-moved" : "" }));
+      return `<div class="diff-wrap"><div class="diff-intro">Your rows are all there, but from row ${d.firstMisplaced + 1} on the order differs:</div><div class="diff-grid">
+        <div>${head("Expected order", "", "")}${gridHTML(exp.columns, slice(exp), true)}</div>
+        <div>${head("Your order", "", "")}${gridHTML(act.columns, slice(act), true)}</div></div></div>`;
+    }
+    let miss = d.missing.map((i) => ({ values: exp.values[i] }));
+    let extra = d.extra.map((i) => ({ values: act.values[i] }));
+    // Same count on both sides: line the rows up and mark the cells that differ (rounding, a wrong column…).
+    if (miss.length && miss.length === extra.length) {
+      const key = (r) => r.values.map(Checker.norm).join("␟");
+      miss.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+      extra.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+      miss.forEach((m, k) => {
+        const x = extra[k];
+        const diffAt = m.values.map((v, i) => (Checker.norm(v) === Checker.norm(x.values[i]) ? -1 : i)).filter((i) => i >= 0);
+        if (diffAt.length < m.values.length) m.marks = x.marks = new Set(diffAt);
+      });
+    }
+    const panel = (title, rows, cols, cls, empty) => `<div>${head(title, rows.length, cls)}${rows.length ? gridHTML(cols, rows.slice(0, SHOW).map((r) => ({ ...r, cls }))) : `<div class="diff-empty">${empty}</div>`}${rows.length > SHOW ? `<div class="result-meta">showing first ${SHOW}</div>` : ""}</div>`;
+    return `<div class="diff-wrap"><div class="diff-intro">Row by row${ordered ? " (ignoring order for now)" : ""}:</div><div class="diff-grid">
+      ${panel("Missing from your result", miss, exp.columns, "row-missing", "None. Every expected row is there.")}
+      ${panel("Extra in your result", extra, act.columns, "row-extra", "None. You have no rows that shouldn't be there.")}</div></div>`;
+  }
+
+  // --------------------------------------------------- explain my query
+  function explainHTML(sql, db, opts) {
+    const p = Explain.plan(sql, opts);
+    if (!p.ok) return `<div class="info">${esc(p.reason)}</div>`;
+    Explain.run(db, p);
+    const flow = new Set(["from", "join", "where", "group", "having", "select", "order", "limit"]);
+    let prev = null, h = `<div class="explain"><div class="explain-intro">${I("layers")}<div><b>How SQL runs your query.</b> SQL doesn't read a query top to bottom: it runs the clauses in this order. Each step shows the rows it hands to the next one.${p.note ? ` ${esc(p.note)}` : ""}</div></div>`;
+    p.steps.forEach((st, i) => {
+      const r = st.result;
+      const count = r ? `${r.rows}${r.more ? "+" : ""}` : "";
+      let change = "";
+      if (r && flow.has(st.kind)) {
+        if (prev && st.kind !== "from") {
+          const unit = st.kind === "group" ? "groups" : st.kind === "having" ? "groups" : "rows";
+          const prevUnit = prev.kind === "group" || prev.kind === "having" ? "groups" : "rows";
+          change = prev.count === count && prevUnit === unit ? `still ${count} ${unit}` : `${prev.count} ${prevUnit} → ${count} ${unit}`;
+        }
+        prev = { count, kind: st.kind };
+      }
+      if (st.beforeRows != null && r && st.beforeRows !== r.rows) change += ` · DISTINCT removed ${st.beforeRows - r.rows} duplicate${st.beforeRows - r.rows === 1 ? "" : "s"}`;
+      h += `<div class="xstep${st.error ? " failed" : ""}">
+        <div class="xhead"><span class="xnum">${i + 1}</span><b class="mono">${esc(st.title)}</b><span class="xcount">${change || (r ? `${count} rows` : "")}</span></div>
+        <div class="xnote">${st.note}</div>
+        ${st.error ? fb("err", "triangle-alert", `This step can't be shown on its own: ${esc(st.error)}`) : tableHTML(r, 50)}
+        <details class="xsql"><summary>Query for this step</summary><pre class="sql norun">${highlight(st.sql)}</pre></details></div>`;
+    });
+    return h + "</div>";
   }
 
   function toast(msg, iconName = "sparkles", ms = 2600) {
@@ -233,17 +364,22 @@
     });
   }
 
-  const setActiveNav = (name) => document.querySelectorAll(".nav [data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === name));
+  const setActiveNav = (name) => {
+    document.querySelectorAll(".nav [data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === name));
+    $("#practiceBtn").classList.toggle("active", name === "practice");
+  };
 
   // ------------------------------------------------------------------ views
   function renderMap() {
     setActiveNav("map");
     const solvedTotal = Object.keys(state.solved).length;
+    const due = dueList().length;
     let h = `<div class="hero"><div><div class="eyebrow">ShopVerse · Data team</div><h1>Learn SQL by playing</h1>
       <p>You're the new data analyst at ShopVerse, an online store. Each world teaches a group of SQL keywords through a short lesson and real business questions.
       Solve ${Math.round(UNLOCK_RATIO * 100)}% of a world to unlock the next.</p></div>
       <div class="summary"><div><b>${solvedTotal}<span style="font-size:.9rem;color:var(--faint)">/${allChallenges.length}</span></b><span>challenges</span></div>
-      <div><b>${xpNow()}</b><span>XP earned</span></div><div><b>${streak()}</b><span>day streak</span></div></div></div>
+      <div><b>${xpNow()}</b><span>XP earned</span></div><div><b>${streak()}</b><span>day streak</span></div>
+      <div class="${due ? "due-stat" : ""}" ${due ? `role="button" tabindex="0" id="dueStat" title="Start reviewing"` : ""}><b>${due}</b><span>due for review</span></div></div></div>
       <div class="worlds">`;
     for (const w of WORLDS) {
       const n = solvedIn(w), t = w.challenges.length, un = isUnlocked(w), done = n === t && t > 0;
@@ -272,6 +408,10 @@
       el.addEventListener("click", open);
       el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
     });
+    if (due) {
+      $("#dueStat").onclick = practice;
+      $("#dueStat").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); practice(); } };
+    }
     $("#unlockAll").onchange = (e) => { state.unlockAll = e.target.checked; save(); renderMap(); };
     $("#resetBtn").onclick = () => {
       if (confirm("Erase all progress, XP and saved drafts?")) { localStorage.removeItem(STORE); location.reload(); }
@@ -331,16 +471,22 @@
     if (sb) sb.onclick = () => (location.hash = `#/w/${w.id}/c/${(w.challenges.find((c) => !state.solved[c.id]) || w.challenges[0]).id}`);
   }
 
-  function renderChallenge(w, ch) {
-    setActiveNav("map");
+  function renderChallenge(w, ch, reviewMode) {
+    const review = reviewMode && !!state.solved[ch.id];
+    setActiveNav(review ? "practice" : "map");
     const idx = w.challenges.indexOf(ch);
     const hints = [].concat(ch.hint || []);
     const solved = !!state.solved[ch.id];
+    const rv = review ? reviewOf(ch.id) : null;
+    const reviewBanner = review ? `<div class="review-banner">${I("rotate-ccw")}<div><b>Review from memory.</b> You last solved this ${ago(rv.last)}.
+      Solve it without hints or the solution and it comes back in ${days(BOX_DAYS[Math.min(rv.box + 1, BOX_DAYS.length - 1)])}; use them and it comes back tomorrow.</div></div>` : "";
+    const nextDue = () => dueList().filter((c) => c !== ch);
     view.innerHTML = `<div class="world-layout"><aside class="sidebar">${sidebarHTML(w, ch.id)}</aside><section>
       <div class="card">
-        <div class="card-head"><div class="eyebrow">World ${w.id} · Challenge ${idx + 1} of ${w.challenges.length}</div>
+        <div class="card-head"><div class="eyebrow">${review ? "Review · " : ""}World ${w.id} · Challenge ${idx + 1} of ${w.challenges.length}</div>
           <span class="diff pill d${ch.difficulty}">${DIFF[ch.difficulty]} · ${XP[ch.difficulty]} XP</span></div>
-        <h2>${esc(ch.title)}${solved ? `<span class="ok">${I("circle-check", "lg")}</span>` : ""}</h2>
+        <h2>${esc(ch.title)}${solved && !review ? `<span class="ok">${I("circle-check", "lg")}</span>` : ""}</h2>
+        ${reviewBanner}
         <div class="prompt">${ch.prompt}</div>
         <div class="note-line">${I(ch.ordered ? "list-ordered" : "info")}${ch.ordered ? "Row order matters for this one." : "Row order and column names don't matter. Column order does."}</div>
         ${ch.check ? `<div class="info">This challenge changes data. Your statements run on a fresh copy of the database. Afterwards this check query shows what's in the table:<pre class="sql norun">${esc(ch.check)}</pre></div>` : ""}
@@ -349,66 +495,95 @@
         <textarea class="editor" id="ed" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="-- Write your SQL here, then press Ctrl+Enter"></textarea>
         <div class="actions">
           <button class="primary" id="runBtn">${I("play")}Run &amp; check</button>
+          <button id="xBtn" title="Show the rows after each step: FROM, WHERE, GROUP BY, SELECT…">${I("layers")}Explain</button>
           <span class="kbd"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
           <span class="spacer"></span>
           <span class="help-btns">
             <button class="ghost" id="expBtn" title="See the result a correct answer returns (free)">${I("table-2")}Expected</button>
-            <button class="ghost" id="hintBtn" title="Halves the XP for this challenge">${I("lightbulb")}Hint${hints.length > 1 ? "s" : ""}</button>
-            <button class="ghost" id="giveBtn" title="0 XP for this challenge">${I("flag")}Solution</button>
+            <button class="ghost" id="hintBtn" title="${review ? "Brings this review back tomorrow" : "Halves the XP for this challenge"}">${I("lightbulb")}Hint${hints.length > 1 ? "s" : ""}</button>
+            <button class="ghost" id="giveBtn" title="${review ? "Brings this review back tomorrow" : "0 XP for this challenge"}">${I("flag")}Solution</button>
           </span>
         </div>
-        <div id="hintArea"></div><div id="fb"></div><div id="out"></div>
+        <div id="hintArea"></div><div id="fb"></div><div id="diffArea"></div><div id="out"></div><div id="xArea"></div>
       </div>
       <div id="solArea"></div>
       <div class="pager">
-        <button id="prevBtn" ${idx === 0 ? "disabled" : ""}>${I("chevron-left")}Previous</button>
-        <button id="nextBtn">${idx === w.challenges.length - 1 ? `${I("map")}Back to map` : `Next${I("chevron-right")}`}</button></div>
+        ${review ? `<button id="exitReview">${I("book-open")}Open normally</button>` : `<button id="prevBtn" ${idx === 0 ? "disabled" : ""}>${I("chevron-left")}Previous</button>`}
+        <button id="nextBtn">${review ? `Next practice${I("chevron-right")}` : idx === w.challenges.length - 1 ? `${I("map")}Back to map` : `Next${I("chevron-right")}`}</button></div>
     </section></div>`;
     wireSidebar();
     enhanceCode(view);
     const ed = $("#ed");
-    ed.value = state.drafts[ch.id] ?? ch.starter ?? "";
+    // A review starts from a blank editor: the point is to recall the query, not to re-run the old one.
+    ed.value = review ? ch.starter ?? "" : state.drafts[ch.id] ?? ch.starter ?? "";
     let saveT;
-    wireEditor(ed, run, () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
+    wireEditor(ed, run, review ? null : () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
     $("#runBtn").onclick = run;
+    $("#xBtn").onclick = explain;
     if (matchMedia("(pointer: fine)").matches) ed.focus();
 
-    let hintShown = 0;
+    let hintShown = 0, misses = 0, helped = false, reviewed = false;
     const showHints = () => {
       $("#hintArea").innerHTML = hints.slice(0, hintShown).map((h, i) => `<div class="hintbox">${I("lightbulb")}<div><b>Hint ${i + 1}.</b> ${h}</div></div>`).join("");
     };
-    if (state.hints[ch.id]) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
+    if (state.hints[ch.id] && !review) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
     $("#hintBtn").onclick = () => {
       if (!hints.length) return toast("No hint for this one. You've got this.", "lightbulb");
       hintShown = Math.min(hints.length, hintShown + 1);
+      helped = true;
       if (!state.solved[ch.id]) { state.hints[ch.id] = hintShown; save(); }
       showHints();
     };
     $("#giveBtn").onclick = () => {
       if (!state.solved[ch.id] && !state.revealed[ch.id] && !confirm("Show the solution? You'll get 0 XP for this challenge (you can still solve it to mark it done).")) return;
       if (!state.solved[ch.id]) { state.revealed[ch.id] = true; save(); }
+      if (review && !reviewed) {
+        helped = reviewed = true;
+        schedule(ch.id, 0);
+        save();
+        renderStats();
+      }
       showSolutions(ch);
       $("#solArea").scrollIntoView({ behavior: "smooth", block: "start" });
     };
     $("#expBtn").onclick = () => {
       const box = $("#fb");
+      $("#diffArea").innerHTML = "";
       if (box.dataset.exp) { box.innerHTML = ""; delete box.dataset.exp; return; }
       box.dataset.exp = 1;
       box.innerHTML = `<div class="result-meta">Expected output: what a correct answer returns</div>${tableHTML(expectedFor(ch), 100)}`;
     };
-    $("#prevBtn").onclick = () => (location.hash = `#/w/${w.id}/c/${w.challenges[idx - 1].id}`);
+    if (review) $("#exitReview").onclick = () => (location.hash = `#/w/${w.id}/c/${ch.id}`);
+    else $("#prevBtn").onclick = () => (location.hash = `#/w/${w.id}/c/${w.challenges[idx - 1].id}`);
     $("#nextBtn").onclick = () => {
+      if (review) return practice();
       const nx = w.challenges[idx + 1];
       location.hash = nx ? `#/w/${w.id}/c/${nx.id}` : "#/map";
     };
-    if (solved) showSolutions(ch);
+    if (solved && !review) showSolutions(ch);
+
+    function explain() {
+      const area = $("#xArea");
+      if (area.innerHTML) { area.innerHTML = ""; return; }
+      const sql = ed.value.trim();
+      if (!sql) return toast("Type a SELECT query first", "keyboard");
+      const db = freshDb();
+      try {
+        if (ch.setup) db.exec(ch.setup);
+        area.innerHTML = explainHTML(sql, db);
+      } catch (e) { area.innerHTML = fb("err", "triangle-alert", esc(e.message)); }
+      finally { db.close(); }
+      area.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
 
     function run() {
       const sql = ed.value.trim();
-      const box = $("#fb"), out = $("#out");
+      const box = $("#fb"), out = $("#out"), diffArea = $("#diffArea");
       delete box.dataset.exp;
+      diffArea.innerHTML = "";
+      $("#xArea").innerHTML = "";
       if (!sql) return toast("Type some SQL first", "keyboard");
-      state.drafts[ch.id] = ed.value; save();
+      if (!review) { state.drafts[ch.id] = ed.value; save(); }
       let r;
       const t0 = performance.now();
       try { r = execFor(ch, sql); }
@@ -418,17 +593,20 @@
         return;
       }
       const ms = (performance.now() - t0).toFixed(0);
-      out.innerHTML = (ch.check ? `<div class="result-meta">Table state after your statements</div>` : "") + tableHTML(r.result) + `<div class="kbd" style="margin-top:6px">${ms} ms</div>`;
+      out.innerHTML = `<div class="result-meta">${ch.check ? "Table state after your statements" : "Your result"}</div>` + tableHTML(r.result) + `<div class="kbd" style="margin-top:6px">${ms} ms</div>`;
       const cmp = Checker.compare(expectedFor(ch), r.result, ch.ordered);
       if (!cmp.ok) {
+        misses++;
         box.innerHTML = fb("bad", "circle-x", `<b>Not quite.</b> ${esc(cmp.reason)}`);
+        diffArea.innerHTML = diffHTML(expectedFor(ch), r.result, ch.ordered);
         return;
       }
       const first = !state.solved[ch.id];
+      const today = dayStr(new Date());
       if (first) {
         const xp = state.revealed[ch.id] ? 0 : state.hints[ch.id] ? Math.floor(XP[ch.difficulty] / 2) : XP[ch.difficulty];
         state.solved[ch.id] = { xp, at: Date.now() };
-        const today = dayStr(new Date());
+        schedule(ch.id, firstBox(ch.id));
         if (!state.days.includes(today)) state.days.push(today);
         const wasUnlocked = WORLDS.map(isUnlocked);
         save();
@@ -440,7 +618,22 @@
         $(".sidebar").innerHTML = sidebarHTML(w, ch.id);
         wireSidebar();
       }
-      box.innerHTML = fb("ok", "circle-check", `<b>Correct${first ? "" : " (already solved)"}.</b> Below are other ways to write it. Reading them is the fastest way to learn.`);
+      let msg = `<b>Correct${first || review ? "" : " (already solved)"}.</b> Below are other ways to write it. Reading them is the fastest way to learn.`;
+      if (review && !reviewed) {
+        reviewed = true;
+        const box0 = reviewOf(ch.id).box;
+        const nextBox = helped ? 0 : misses ? box0 : Math.min(box0 + 1, BOX_DAYS.length - 1);
+        const inDays = schedule(ch.id, nextBox);
+        if (!state.days.includes(today)) state.days.push(today);
+        save();
+        renderStats();
+        celebrate($("#runBtn"));
+        const left = nextDue().length;
+        msg = `<b>${helped ? "Solved" : "Remembered"}.</b> ${helped ? "You used help, so it" : misses ? "It took more than one try, so it" : "It"} comes back in ${days(inDays)}.
+          ${left ? `${left} more due for review.` : "No more reviews due."}`;
+        toast(`Next review in ${days(inDays)}`, "rotate-ccw");
+      }
+      box.innerHTML = fb("ok", "circle-check", msg);
       showSolutions(ch);
     }
   }
@@ -460,13 +653,14 @@
       <p style="color:var(--muted);margin-top:0">A private copy of the database. Changes (INSERT, UPDATE, CREATE…) last until you reset or reload the page.
       Open Schema to see every table.</p>
       <textarea class="editor" id="sbEd" spellcheck="false" autocapitalize="off" autocomplete="off" style="min-height:220px"></textarea>
-      <div class="actions"><button class="primary" id="sbRun">${I("play")}Run</button><span class="kbd"><kbd>Ctrl</kbd> <kbd>Enter</kbd> run · <kbd>Ctrl</kbd> <kbd>/</kbd> comment</span>
+      <div class="actions"><button class="primary" id="sbRun">${I("play")}Run</button><button id="sbExplain" title="Show the rows after each step: FROM, WHERE, GROUP BY, SELECT…">${I("layers")}Explain</button><span class="kbd"><kbd>Ctrl</kbd> <kbd>Enter</kbd> run · <kbd>Ctrl</kbd> <kbd>/</kbd> comment</span>
       <span class="spacer"></span><button class="ghost" id="sbReset">${I("rotate-ccw")}Reset database</button></div>
-      <div id="sbOut"></div></div>`;
+      <div id="sbOut"></div><div id="sbX"></div></div>`;
     const ed = $("#sbEd");
     ed.value = state.sandbox || "-- Try anything here\nSELECT name, price\nFROM products\nORDER BY price DESC\nLIMIT 10;";
     const run = () => {
       state.sandbox = ed.value; save();
+      $("#sbX").innerHTML = "";
       const t0 = performance.now();
       try {
         const r = Checker.runAll(sandboxDb, ed.value);
@@ -475,6 +669,13 @@
     };
     wireEditor(ed, run, () => { state.sandbox = ed.value; save(); });
     $("#sbRun").onclick = run;
+    $("#sbExplain").onclick = () => {
+      const area = $("#sbX");
+      if (area.innerHTML) { area.innerHTML = ""; return; }
+      if (!ed.value.trim()) return toast("Type a SELECT query first", "keyboard");
+      try { area.innerHTML = explainHTML(ed.value, sandboxDb, { lastOnly: true }); }
+      catch (e) { area.innerHTML = fb("err", "triangle-alert", esc(e.message)); }
+    };
     $("#sbReset").onclick = () => { sandboxDb.close(); sandboxDb = freshDb(); toast("Database reset to the original data", "rotate-ccw"); };
     if (renderSandbox.pending) { ed.value = renderSandbox.pending; renderSandbox.pending = null; run(); }
     if (matchMedia("(pointer: fine)").matches) ed.focus();
@@ -534,10 +735,10 @@
     let m;
     window.scrollTo(0, 0);
     if (h === "#/sandbox") return renderSandbox();
-    if ((m = h.match(/^#\/w\/(\d+)(?:\/(lesson|c\/(.+)))?$/))) {
+    if ((m = h.match(/^#\/w\/(\d+)(?:\/(lesson|c\/([^/]+)(\/review)?))?$/))) {
       const w = WORLDS.find((x) => x.id == m[1]);
       if (w && isUnlocked(w)) {
-        if (m[3] && byId[m[3]]) return renderChallenge(w, byId[m[3]]);
+        if (m[3] && byId[m[3]]) return renderChallenge(w, byId[m[3]], !!m[4]);
         if (m[2] === "lesson" || !w.challenges.some((c) => state.solved[c.id])) return renderLesson(w);
         const next = w.challenges.find((c) => !state.solved[c.id]);
         return next ? renderChallenge(w, next) : renderLesson(w);
@@ -551,13 +752,7 @@
   $("#schemaClose").onclick = () => toggleSchema(false);
   $("#scrim").onclick = () => toggleSchema(false);
   addEventListener("keydown", (e) => { if (e.key === "Escape") toggleSchema(false); });
-  $("#practiceBtn").onclick = () => {
-    const pool = allChallenges.filter((c) => isUnlocked(c.world));
-    const unsolved = pool.filter((c) => !state.solved[c.id]);
-    const src = unsolved.length && Math.random() < 0.6 ? unsolved : pool;
-    const c = src[Math.floor(Math.random() * src.length)];
-    if (c) location.hash = `#/w/${c.world.id}/c/${c.id}`;
-  };
+  $("#practiceBtn").onclick = practice;
   addEventListener("hashchange", route);
   renderSchema();
   renderStats();
