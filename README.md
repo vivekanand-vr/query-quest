@@ -192,10 +192,3 @@ Tick **PostgreSQL versions** on the map (or the PostgreSQL switch above the solu
 - **Build something:** load a CSV you care about (your bank statements, Spotify history, a Kaggle dataset) into SQLite or PostgreSQL and ask it 20 questions.
 
 ---
-
-## 8. Planned features
-
-Ideas for future versions, in rough order of priority.
-
-### Polish
-- Installable app (PWA) that opens from a phone's home screen and works offline.
