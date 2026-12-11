@@ -10,6 +10,7 @@
       var t = localStorage.getItem("queryquest.theme") || localStorage.getItem("sqlground.theme");
       if (!t) t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
       document.documentElement.dataset.theme = t;
+      document.documentElement.dataset.density = localStorage.getItem("queryquest.density") || "comfortable";
     })();
   </script>
   <meta name="theme-color" content="#0b0b0c">
@@ -21,7 +22,9 @@
     <nav class="nav" aria-label="Main">
       <button data-nav="map" data-icon="map">Map</button>
       <button data-nav="sandbox" data-icon="flask-conical">Sandbox</button>
-      <button id="practiceBtn" data-icon="shuffle" title="Random challenge from what you have unlocked">Practice</button>
+      <button id="practiceBtn" data-icon="shuffle" title="Review solved challenges when they're due, otherwise a new one">Practice<span id="dueBadge" class="badge hidden"></span></button>
+      <button data-nav="arcade" data-icon="timer" title="Daily challenge and speed runs">Arcade</button>
+      <button data-nav="progress" data-icon="trophy" title="Achievements and mistake journal">Progress</button>
       <button id="schemaBtn" data-icon="database">Schema</button>
     </nav>
     <div class="stats">
@@ -38,7 +41,7 @@
 
   <div id="scrim" class="scrim hidden"></div>
   <aside id="schema" class="drawer hidden" aria-label="Database schema">
-    <div class="drawer-head"><div><div class="eyebrow">Database</div><b>ShopVerse schema</b></div><button id="schemaClose" class="icon-btn" aria-label="Close" data-icon="x"></button></div>
+    <div class="drawer-head"><div><div class="eyebrow">Database</div><b id="schemaTitle">ShopVerse schema</b></div><button id="schemaClose" class="icon-btn" aria-label="Close" data-icon="x"></button></div>
     <div id="schemaBody"></div>
   </aside>
 
@@ -48,7 +51,11 @@
   <script src="app/vendor/sql-wasm.js"></script>
   <script src="app/vendor/sql-wasm-binary.js"></script>
   <script src="app/data.js"></script>
+  <script src="app/data-music.js"></script>
   <script src="app/checker.js"></script>
+  <script src="app/explain.js"></script>
+  <script src="app/editor.js"></script>
+  <script src="app/game.js"></script>
   <script src="app/worlds.js"></script>
   <script src="app/worlds/w00-intro.js"></script>
   <script src="app/worlds/w01-select.js"></script>
@@ -63,6 +70,11 @@
   <script src="app/worlds/w10-window.js"></script>
   <script src="app/worlds/w11-ddl-dml.js"></script>
   <script src="app/worlds/w12-boss.js"></script>
+  <script src="app/worlds/w13-performance.js"></script>
+  <script src="app/worlds/w14-music-basics.js"></script>
+  <script src="app/worlds/w15-music-joins.js"></script>
+  <script src="app/worlds/w16-music-analytics.js"></script>
+  <script src="app/pg.js"></script>
   <script src="app/app.js"></script>
 </body>
 </html>
