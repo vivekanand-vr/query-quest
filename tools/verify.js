@@ -8,6 +8,7 @@ const initSqlJs = require(path.join(ROOT, "app/vendor/sql-wasm.js"));
 const Checker = require(path.join(ROOT, "app/checker.js"));
 const Explain = require(path.join(ROOT, "app/explain.js"));
 const Editor = require(path.join(ROOT, "app/editor.js"));
+const Game = require(path.join(ROOT, "app/game.js"));
 
 const ctx = { window: {}, globalThis: {} };
 ctx.window = ctx;
@@ -154,6 +155,68 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
     expect("column of a table in the query first", top("SELECT stat FROM orders", 11), (g) => g[0] === "status");
     for (const [name, sql, pos] of [["inside a string", "SELECT 'cust", 12], ["inside a comment", "-- cust", 7], ["one letter", "SELECT c", 8], ["inside a word", "SELECT cust FROM customers", 9]])
       if (Editor.complete(sql, pos, o, false)) err("editor", `autocomplete should stay quiet ${name}`);
+
+    // Game rules: classification of real SQLite errors, feature detection, dates, achievements
+    const failMsg = (q) => { try { db.exec(q); return null; } catch (e) { return e.message; } };
+    for (const [q, key] of [["SELECT * FORM products", "syntax"], ["SELECT 1 +", "incomplete"], ["SELECT nam FROM products", "no-column"],
+      ["SELECT * FROM prodcts", "no-table"], ["SELECT FOO(1)", "no-function"], ["SELECT customer_id FROM customers JOIN orders ON 1", "ambiguous"],
+      ["SELECT * FROM products WHERE COUNT(*) > 1", "misuse"], ["INSERT INTO coupons(nope) VALUES (1)", "constraint"]]) {
+      const msg = failMsg(q);
+      if (!msg) { err("game", `expected "${q}" to fail`); continue; }
+      const got = Game.classify(msg).key;
+      if (got !== key) err("game", `"${msg}" classified as ${got}, wanted ${key}`);
+    }
+    const checkerCodes = new Set();
+    const ex = { columns: ["a"], values: [[1], [2]] };
+    for (const [e, a2, o] of [[ex, null, false], [ex, { columns: ["a", "b"], values: [] }, false], [ex, { columns: ["a"], values: [[1]] }, false],
+      [ex, { columns: ["a"], values: [[2], [1]] }, true], [ex, { columns: ["a"], values: [[1], [3]] }, true], [ex, { columns: ["a"], values: [[1], [3]] }, false]])
+      checkerCodes.add(Checker.compare(e, a2, o).code);
+    for (const c of checkerCodes) if (!Game.MISTAKES[c]) err("game", `checker code "${c}" has no mistake-journal entry`);
+    if (checkerCodes.size !== 5) err("game", `expected 5 checker codes, saw ${[...checkerCodes]}`);
+    for (const k of Game.MISTAKE_ORDER) if (!Game.MISTAKES[k].tip || !Game.MISTAKES[k].title) err("game", `mistake ${k} needs a title and a tip`);
+
+    const feat = (q) => Game.features(q).sort().join(",");
+    for (const [q, want] of [
+      ["SELECT * FROM a JOIN b ON 1", "join:inner"],
+      ["SELECT * FROM a LEFT OUTER JOIN b ON 1 CROSS JOIN c", "join:cross,join:left"],
+      ["SELECT * FROM a FULL JOIN b ON 1 RIGHT JOIN c ON 1", "join:full,join:right"],
+      ["WITH t AS (SELECT 1) SELECT * FROM t", "cte"],
+      ["WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) SELECT x FROM n", "cte,recursive,setop"],
+      ["SELECT x, ROW_NUMBER() OVER (ORDER BY x) FROM t", "window"],
+      ["SELECT * FROM t WHERE x IN (SELECT y FROM u)", "subquery"],
+      ["SELECT a, COUNT(*) FROM t GROUP BY a HAVING COUNT(*) > 1", "group,having"],
+      ["SELECT DISTINCT CASE WHEN 1 THEN 2 END FROM t WHERE EXISTS (SELECT 1)", "case,distinct,exists,subquery"],
+      ["-- LEFT JOIN\nSELECT 'LEFT JOIN' FROM t", ""],
+      ["UPDATE t SET a = 1; SELECT 1", "dml"],
+    ]) if (feat(q) !== want) err("game", `features(${JSON.stringify(q)}) = "${feat(q)}", wanted "${want}"`);
+
+    const set = (...d) => new Set(d);
+    if (Game.streakOf(set("2026-03-01", "2026-02-28", "2026-02-27"), "2026-03-01") !== 3) err("game", "streak across a month end");
+    if (Game.streakOf(set("2026-02-28"), "2026-03-01") !== 1) err("game", "streak stays alive until the end of the next day");
+    if (Game.streakOf(set("2026-02-27"), "2026-03-01") !== 0) err("game", "streak breaks after a missed day");
+    if (Game.longestRun(set("2024-02-28", "2024-02-29", "2024-03-01", "2024-03-05")) !== 3) err("game", "longest run over a leap day");
+    const pool = Array.from({ length: 40 }, (_, i) => ({ id: "c" + i }));
+    const d1 = Game.dailyPick("2026-05-01", pool);
+    if (d1 !== Game.dailyPick("2026-05-01", pool.slice().reverse())) err("game", "daily pick depends on pool order");
+    if (new Set(Array.from({ length: 30 }, (_, i) => Game.dailyPick(Game.addDays("2026-05-01", i), pool))).size < 12) err("game", "daily picks barely vary");
+    if (Game.fmtTime(125000) !== "2:05" || Game.fmtTime(59600) !== "1:00") err("game", "fmtTime");
+    const sh = Game.shuffle([1, 2, 3, 4, 5], () => 0.3);
+    if (sh.slice().sort().join() !== "1,2,3,4,5") err("game", "shuffle loses items");
+
+    const icons = fs.readFileSync(path.join(ROOT, "app/vendor/icons.js"), "utf8");
+    const hasIcon = (n) => icons.includes(`"${n}":"<`);
+    const zero = { solved: 0, clean: 0, firstTry: 0, used: {}, joinTypes: 0, streakBest: 0, worldsDone: 0, worldCount: 13, bossesDone: 0, reviews: 0, dailyDone: 0, dailyBest: 0, speedRuns: 0, bestSpeed: null, mistakes: 0 };
+    const all = { solved: 999, clean: 999, firstTry: 999, used: { cte: 1, recursive: 1, window: 1, subquery: 1, dml: 1 }, joinTypes: 5, streakBest: 99, worldsDone: 13, worldCount: 13, bossesDone: 9, reviews: 99, dailyDone: 99, dailyBest: 99, speedRuns: 9, bestSpeed: 200000, mistakes: 99 };
+    const seenIds = new Set();
+    for (const a of Game.ACHIEVEMENTS) {
+      if (seenIds.has(a.id)) err("game", `duplicate achievement ${a.id}`);
+      seenIds.add(a.id);
+      if (!hasIcon(a.icon)) err("game", `achievement ${a.id} uses missing icon "${a.icon}"`);
+      if (Game.achievementDone(a, zero)) err("game", `achievement ${a.id} is unlocked with no progress`);
+      if (!Game.achievementDone(a, all)) err("game", `achievement ${a.id} can never unlock`);
+    }
+    for (const [k, v] of Object.entries(Game.MISTAKES)) if (!hasIcon(v.icon)) err("game", `mistake ${k} uses missing icon "${v.icon}"`);
+    for (const n of ["timer", "calendar-days", "history", "trophy"]) if (!hasIcon(n)) err("game", `icon ${n} missing`);
     db.close();
   }
   console.log(`\nExplain: ${explained} of ${explainable} SELECT solutions split into steps that reproduce their result`);

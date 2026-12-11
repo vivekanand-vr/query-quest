@@ -53,7 +53,9 @@
 
   // ------------------------------------------------------------------- state
   const state = Object.assign(
-    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", review: {}, history: {} },
+    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", review: {}, history: {},
+      ach: {}, used: {}, stats: { reviews: 0, firstTry: 0, speedRuns: 0 }, daily: { pick: {}, done: {} },
+      speed: { run: null, last: null, best: null, log: [] }, mistakes: { counts: {}, recent: [] } },
     JSON.parse(localStorage.getItem(STORE) || "{}")
   );
   const save = () => localStorage.setItem(STORE, JSON.stringify(state));
@@ -67,7 +69,7 @@
     [0.9, "SQL Grandmaster"],
   ];
 
-  const xpNow = () => Object.values(state.solved).reduce((s, v) => s + (v.xp || 0), 0);
+  const xpNow = () => [state.solved, state.daily.done].reduce((t, o) => t + Object.values(o).reduce((s, v) => s + (v.xp || 0), 0), 0);
   const solvedIn = (w) => w.challenges.filter((c) => state.solved[c.id]).length;
   function isUnlocked(w) {
     const i = WORLDS.indexOf(w);
@@ -139,14 +141,14 @@
     badge.classList.toggle("hidden", !due);
     $("#practiceBtn").title = due ? `${due} challenge${due === 1 ? "" : "s"} due for review` : "Review solved challenges when they're due, otherwise a new one";
     const xp = xpNow();
-    const frac = xp / totalXP;
+    const frac = Math.min(1, xp / totalXP);
     let idx = 0;
     RANKS.forEach((r, i) => { if (frac >= r[0]) idx = i; });
     const next = RANKS[idx + 1];
     const lo = RANKS[idx][0] * totalXP, hi = next ? next[0] * totalXP : totalXP;
     $("#rankName").innerHTML = next ? esc(RANKS[idx][1]) : `${I("crown")} ${esc(RANKS[idx][1])}`;
     $("#xpFill").style.width = Math.min(100, ((xp - lo) / Math.max(1, hi - lo)) * 100) + "%";
-    $("#xpText").textContent = next ? `${xp} XP · ${Math.ceil(hi - xp)} to next` : `${xp} / ${totalXP} XP`;
+    $("#xpText").textContent = next ? `${xp} XP · ${Math.ceil(hi - xp)} to next` : xp > totalXP ? `${xp} XP` : `${xp} / ${totalXP} XP`;
     const s = streak();
     const el = $("#streak");
     el.innerHTML = `${I("flame")}${s}`;
@@ -396,6 +398,8 @@
       <div class="summary"><div><b>${solvedTotal}<span style="font-size:.9rem;color:var(--faint)">/${allChallenges.length}</span></b><span>challenges</span></div>
       <div><b>${xpNow()}</b><span>XP earned</span></div><div><b>${streak()}</b><span>day streak</span></div>
       <div class="${due ? "due-stat" : ""}" ${due ? `role="button" tabindex="0" id="dueStat" title="Start reviewing"` : ""}><b>${due}</b><span>due for review</span></div></div></div>
+      <div class="daily-banner" id="dailyBanner" role="button" tabindex="0">${I("calendar-days")}<div><b>Daily challenge</b>
+        <span>${state.daily.done[today()] ? "Done for today. Come back tomorrow." : esc(dailyToday().title)}</span></div><span class="streak-note">${I("flame")}${dailyStreak()}</span>${I("chevron-right")}</div>
       <div class="worlds">`;
     for (const w of WORLDS) {
       const n = solvedIn(w), t = w.challenges.length, un = isUnlocked(w), done = n === t && t > 0;
@@ -428,6 +432,8 @@
       $("#dueStat").onclick = practice;
       $("#dueStat").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); practice(); } };
     }
+    $("#dailyBanner").onclick = () => (location.hash = "#/arcade");
+    $("#dailyBanner").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); location.hash = "#/arcade"; } };
     $("#unlockAll").onchange = (e) => { state.unlockAll = e.target.checked; save(); renderMap(); };
     $("#resetBtn").onclick = () => {
       if (confirm("Erase all progress, XP and saved drafts?")) { localStorage.removeItem(STORE); location.reload(); }
@@ -487,22 +493,31 @@
     if (sb) sb.onclick = () => (location.hash = `#/w/${w.id}/c/${(w.challenges.find((c) => !state.solved[c.id]) || w.challenges[0]).id}`);
   }
 
-  function renderChallenge(w, ch, reviewMode) {
-    const review = reviewMode && !!state.solved[ch.id];
-    setActiveNav(review ? "practice" : "map");
+  // mode: "review" (Practice), "daily", "speed", or nothing
+  function renderChallenge(w, ch, mode) {
+    const solved = !!state.solved[ch.id];
+    const run0 = mode === "speed" ? speedRun() : null;
+    const speed = !!run0 && run0.ids[run0.i] === ch.id;
+    const daily = mode === "daily" && ch === dailyToday();
+    const review = (mode === "review" || daily || speed) && solved; // solved before: recall it from memory
+    const plainReview = review && !daily && !speed;
+    setActiveNav(speed || daily ? "arcade" : review ? "practice" : "map");
+    const stepDone0 = speed && !!run0.results[run0.i];
+    if (speed && !stepDone0 && !run0.stepStart) { run0.stepStart = Date.now(); save(); }
     const idx = w.challenges.indexOf(ch);
     const hints = [].concat(ch.hint || []);
-    const solved = !!state.solved[ch.id];
     const rv = review ? reviewOf(ch.id) : null;
-    const reviewBanner = review ? `<div class="review-banner">${I("rotate-ccw")}<div><b>Review from memory.</b> You last solved this ${ago(rv.last)}.
+    const reviewBanner = plainReview ? `<div class="review-banner">${I("rotate-ccw")}<div><b>Review from memory.</b> You last solved this ${ago(rv.last)}.
       Solve it without hints or the solution and it comes back in ${days(BOX_DAYS[Math.min(rv.box + 1, BOX_DAYS.length - 1)])}; use them and it comes back tomorrow.</div></div>` : "";
     const nextDue = () => dueList().filter((c) => c !== ch);
-    view.innerHTML = `<div class="world-layout"><aside class="sidebar">${sidebarHTML(w, ch.id)}</aside><section>
+    const dailyBanner = daily ? `<div class="review-banner daily">${I("calendar-days")}<div><b>Daily challenge.</b> ${solved ? "You've solved this one before, so do it from memory. " : ""}Finish it today for +${R.dailyBonus} bonus XP (none with a hint or the solution) and to keep your daily streak (${dailyStreak()} so far).</div></div>` : "";
+    const speedBar = speed ? `<div class="speed-bar">${I("timer")}<b id="speedClock">0:00</b><span>Challenge ${run0.i + 1} of ${run0.ids.length}</span><span class="spacer"></span><span id="speedPen" class="pen"></span></div>` : "";
+    view.innerHTML = `<div class="world-layout${speed ? " solo" : ""}">${speed ? "" : `<aside class="sidebar">${sidebarHTML(w, ch.id)}</aside>`}<section>
       <div class="card">
-        <div class="card-head"><div class="eyebrow">${review ? "Review · " : ""}World ${w.id} · Challenge ${idx + 1} of ${w.challenges.length}</div>
+        ${speedBar}<div class="card-head"><div class="eyebrow">${daily ? "Daily · " : plainReview ? "Review · " : ""}World ${w.id} · Challenge ${idx + 1} of ${w.challenges.length}</div>
           <span class="diff pill d${ch.difficulty}">${DIFF[ch.difficulty]} · ${XP[ch.difficulty]} XP</span></div>
         <h2>${esc(ch.title)}${solved && !review ? `<span class="ok">${I("circle-check", "lg")}</span>` : ""}</h2>
-        ${reviewBanner}
+        ${reviewBanner}${dailyBanner}
         <div class="prompt">${ch.prompt}</div>
         <div class="note-line">${I(ch.ordered ? "list-ordered" : "info")}${ch.ordered ? "Row order matters for this one." : "Row order and column names don't matter. Column order does."}</div>
         ${ch.check ? `<div class="info">This challenge changes data. Your statements run on a fresh copy of the database. Afterwards this check query shows what's in the table:<pre class="sql norun">${esc(ch.check)}</pre></div>` : ""}
@@ -512,48 +527,51 @@
         <div class="actions">
           <button class="primary" id="runBtn">${I("play")}Run &amp; check</button>
           <button id="xBtn" title="Show the rows after each step: FROM, WHERE, GROUP BY, SELECT…">${I("layers")}Explain</button>
-          ${review ? "" : `<button id="histBtn" title="Your earlier attempts at this challenge">${I("history")}History</button>`}
+          ${review || speed ? "" : `<button id="histBtn" title="Your earlier attempts at this challenge">${I("history")}History</button>`}
           <span class="kbd"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
           <span class="spacer"></span>
           <span class="help-btns">
             <button class="ghost" id="expBtn" title="See the result a correct answer returns (free)">${I("table-2")}Expected</button>
-            <button class="ghost" id="hintBtn" title="${review ? "Brings this review back tomorrow" : "Halves the XP for this challenge"}">${I("lightbulb")}Hint${hints.length > 1 ? "s" : ""}</button>
-            <button class="ghost" id="giveBtn" title="${review ? "Brings this review back tomorrow" : "0 XP for this challenge"}">${I("flag")}Solution</button>
+            <button class="ghost" id="hintBtn" title="${speed ? `Adds ${Game.fmtTime(R.hintPenalty)} to your time` : review ? "Brings this review back tomorrow" : "Halves the XP for this challenge"}">${I("lightbulb")}Hint${hints.length > 1 ? "s" : ""}</button>
+            <button class="ghost" id="giveBtn" title="${speed ? `Skip this one: adds ${Game.fmtTime(R.skipPenalty)} to your time` : review ? "Brings this review back tomorrow" : "0 XP for this challenge"}">${I(speed ? "arrow-right" : "flag")}${speed ? "Skip" : "Solution"}</button>
           </span>
         </div>
         <div id="histArea"></div><div id="hintArea"></div><div id="fb"></div><div id="diffArea"></div><div id="out"></div><div id="xArea"></div>
       </div>
       <div id="solArea"></div>
       <div class="pager">
-        ${review ? `<button id="exitReview">${I("book-open")}Open normally</button>` : `<button id="prevBtn" ${idx === 0 ? "disabled" : ""}>${I("chevron-left")}Previous</button>`}
-        <button id="nextBtn">${review ? `Next practice${I("chevron-right")}` : idx === w.challenges.length - 1 ? `${I("map")}Back to map` : `Next${I("chevron-right")}`}</button></div>
+        ${speed ? `<button id="quitRun">${I("x")}Quit run</button>` : plainReview || daily ? `<button id="exitReview">${I("book-open")}Open normally</button>` : `<button id="prevBtn" ${idx === 0 ? "disabled" : ""}>${I("chevron-left")}Previous</button>`}
+        <button id="nextBtn"${speed ? " disabled" : ""}>${speed ? `${run0.i + 1 >= run0.ids.length ? "See results" : "Next challenge"}${I("chevron-right")}` : daily ? `${I("timer")}Back to Arcade` : plainReview ? `Next practice${I("chevron-right")}` : idx === w.challenges.length - 1 ? `${I("map")}Back to map` : `Next${I("chevron-right")}`}</button></div>
     </section></div>`;
-    wireSidebar();
+    if (!speed) wireSidebar();
     enhanceCode(view);
     const ed = $("#ed");
     const edr = Editor.attach(ed, EDITOR);
     // A review starts from a blank editor: the point is to recall the query, not to re-run the old one.
-    ed.value = review ? ch.starter ?? "" : state.drafts[ch.id] ?? ch.starter ?? "";
+    ed.value = review || speed ? ch.starter ?? "" : state.drafts[ch.id] ?? ch.starter ?? "";
     edr.refresh();
     let saveT;
-    wireEditor(ed, run, review ? null : () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
+    wireEditor(ed, run, review || speed ? null : () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
     $("#runBtn").onclick = run;
     $("#xBtn").onclick = explain;
     if (matchMedia("(pointer: fine)").matches) ed.focus();
 
-    let hintShown = 0, misses = 0, helped = false, reviewed = false;
+    let hintShown = 0, misses = 0, helped = false, reviewed = false, stepDone = stepDone0;
     const showHints = () => {
       $("#hintArea").innerHTML = hints.slice(0, hintShown).map((h, i) => `<div class="hintbox">${I("lightbulb")}<div><b>Hint ${i + 1}.</b> ${h}</div></div>`).join("");
     };
-    if (state.hints[ch.id] && !review) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
+    if (state.hints[ch.id] && !review && !speed) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
     $("#hintBtn").onclick = () => {
       if (!hints.length) return toast("No hint for this one. You've got this.", "lightbulb");
+      const before = hintShown;
       hintShown = Math.min(hints.length, hintShown + 1);
       helped = true;
+      if (speed && hintShown > before && !stepDone) { run0.penalty += R.hintPenalty; run0.stepHints++; save(); tick(); }
       if (!state.solved[ch.id]) { state.hints[ch.id] = hintShown; save(); }
       showHints();
     };
     $("#giveBtn").onclick = () => {
+      if (speed) return skip();
       if (!state.solved[ch.id] && !state.revealed[ch.id] && !confirm("Show the solution? You'll get 0 XP for this challenge (you can still solve it to mark it done).")) return;
       if (!state.solved[ch.id]) { state.revealed[ch.id] = true; save(); }
       if (review && !reviewed) {
@@ -572,9 +590,13 @@
       box.dataset.exp = 1;
       box.innerHTML = `<div class="result-meta">Expected output: what a correct answer returns</div>${tableHTML(expectedFor(ch), 100)}`;
     };
-    if (review) $("#exitReview").onclick = () => (location.hash = `#/w/${w.id}/c/${ch.id}`);
+    if (speed) $("#quitRun").onclick = () => { if (confirm("Quit this speed run? Your time is lost.")) { state.speed.run = null; save(); go("#/arcade"); } };
+    else if ($("#exitReview")) $("#exitReview").onclick = () => (location.hash = `#/w/${w.id}/c/${ch.id}`);
     else $("#prevBtn").onclick = () => (location.hash = `#/w/${w.id}/c/${w.challenges[idx - 1].id}`);
+    if (stepDone0) $("#nextBtn").disabled = false;
     $("#nextBtn").onclick = () => {
+      if (speed) return speedNext();
+      if (daily) return go("#/arcade");
       if (review) return practice();
       const nx = w.challenges[idx + 1];
       location.hash = nx ? `#/w/${w.id}/c/${nx.id}` : "#/map";
@@ -610,7 +632,22 @@
         el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); restore(); } };
       });
     }
-    if (!review) $("#histBtn").onclick = () => { if ($("#histArea").innerHTML) $("#histArea").innerHTML = ""; else renderHist(); };
+    // ---- speed run clock and skipping
+    function tick() {
+      const c = $("#speedClock");
+      if (!c) return clearInterval(clock);
+      c.textContent = Game.fmtTime(speedElapsed(run0));
+      $("#speedPen").textContent = run0.penalty ? `+${Game.fmtTime(run0.penalty)} penalty` : "";
+    }
+    if (speed) { tick(); clock = setInterval(tick, 250); }
+    function skip() {
+      if (stepDone) return;
+      stepDone = true;
+      speedStepDone("skipped");
+      toast(`Skipped · +${Game.fmtTime(R.skipPenalty)}`, "arrow-right");
+      speedNext();
+    }
+    if ($("#histBtn")) $("#histBtn").onclick = () => { if ($("#histArea").innerHTML) $("#histArea").innerHTML = ""; else renderHist(); };
 
     function explain() {
       const area = $("#xArea");
@@ -641,6 +678,7 @@
       catch (e) {
         box.innerHTML = fb("err", "triangle-alert", "SQL error" + where(edr.markError(e.message)) + ": " + esc(e.message));
         out.innerHTML = "";
+        logMistake(ch.id, Game.classify(e.message));
         record(sql, "error");
         return;
       }
@@ -650,10 +688,13 @@
       if (!cmp.ok) {
         misses++;
         record(sql, "wrong");
+        logMistake(ch.id, { key: cmp.code || "values" });
         box.innerHTML = fb("bad", "circle-x", `<b>Not quite.</b> ${esc(cmp.reason)}`);
         diffArea.innerHTML = diffHTML(expectedFor(ch), r.result, ch.ordered);
         return;
       }
+      const priorAttempts = (state.history[ch.id] || []).length;
+      let achDelay = 1800; // when achievement toasts start, after the XP / unlock toasts
       record(sql, "ok");
       const first = !state.solved[ch.id];
       const today = dayStr(new Date());
@@ -668,13 +709,13 @@
         celebrate($("#runBtn"));
         const newly = WORLDS.filter((x, i) => !wasUnlocked[i] && isUnlocked(x));
         toast(xp ? `+${xp} XP` : "Solved · 0 XP because the solution was revealed", xp ? "sparkles" : "check");
-        if (newly.length) setTimeout(() => toast(`World ${newly[0].id} unlocked: ${esc(newly[0].title)}`, "trophy", 3500), 1800);
-        $(".sidebar").innerHTML = sidebarHTML(w, ch.id);
-        wireSidebar();
+        if (newly.length) { achDelay = 5400; setTimeout(() => toast(`World ${newly[0].id} unlocked: ${esc(newly[0].title)}`, "trophy", 3500), 1800); }
+        if ($(".sidebar")) { $(".sidebar").innerHTML = sidebarHTML(w, ch.id); wireSidebar(); }
       }
       let msg = `<b>Correct${first || review ? "" : " (already solved)"}.</b> Below are other ways to write it. Reading them is the fastest way to learn.`;
       if (review && !reviewed) {
         reviewed = true;
+        state.stats.reviews++;
         const box0 = reviewOf(ch.id).box;
         const nextBox = helped ? 0 : misses ? box0 : Math.min(box0 + 1, BOX_DAYS.length - 1);
         const inDays = schedule(ch.id, nextBox);
@@ -687,8 +728,28 @@
           ${left ? `${left} more due for review.` : "No more reviews due."}`;
         toast(`Next review in ${days(inDays)}`, "rotate-ccw");
       }
+      noteFeatures(sql);
+      if (first && !priorAttempts && !helped && !state.hints[ch.id] && !state.revealed[ch.id]) state.stats.firstTry++;
+      if (daily) {
+        const d = completeDaily(helped || (first && !!(state.hints[ch.id] || state.revealed[ch.id])));
+        if (d) {
+          msg += ` <b>Daily challenge done${d.xp ? `: +${d.xp} bonus XP` : ""}.</b> Daily streak: ${d.streak}.`;
+          celebrate($("#runBtn"));
+          setTimeout(() => toast(`Daily challenge done · streak ${d.streak}`, "calendar-days"), achDelay);
+          achDelay += 2800;
+        }
+      }
+      if (speed) {
+        if (!stepDone) {
+          stepDone = true;
+          const ms = speedStepDone("solved");
+          $("#nextBtn").disabled = false;
+          msg = `<b>Correct in ${Game.fmtTime(ms)}.</b> ${run0.i + 1 >= run0.ids.length ? "That was the last one: open the results." : "Press Next challenge."}`;
+        } else msg = "<b>Correct.</b>";
+      }
+      checkAchievements(achDelay);
       box.innerHTML = fb("ok", "circle-check", msg);
-      showSolutions(ch);
+      if (!speed) showSolutions(ch);
     }
   }
 
@@ -786,16 +847,234 @@
     $("#schemaBtn").classList.toggle("active", open);
   }
 
+  // ------------------------------------- achievements, daily challenge, speed runs, journal
+  const R = Game.RULES;
+  let clock = null; // interval that updates the speed-run timer
+  const today = () => dayStr(new Date());
+
+  // -- mistake journal: every error and wrong answer, by kind
+  function logMistake(id, { key, detail }) {
+    const j = state.mistakes;
+    j.counts[key] = (j.counts[key] || 0) + 1;
+    j.recent.unshift({ id, key, detail: detail || "", at: Date.now() });
+    j.recent.length = Math.min(j.recent.length, 100);
+    save();
+  }
+  const mistakeTotal = () => Object.values(state.mistakes.counts).reduce((s, n) => s + n, 0);
+
+  // Remember which SQL features your accepted answers used (for achievements).
+  function noteFeatures(sql) {
+    try { for (const f of Game.features(sql)) state.used[f] = (state.used[f] || 0) + 1; save(); }
+    catch (_) { /* scanning must never get in the way of a solve */ }
+  }
+
+  // -- achievements
+  function achCtx() {
+    const ids = Object.keys(state.solved).filter((id) => byId[id]);
+    const dd = dailyDays();
+    return {
+      solved: ids.length,
+      clean: ids.filter((id) => state.solved[id].xp >= XP[byId[id].difficulty]).length,
+      firstTry: state.stats.firstTry,
+      used: state.used,
+      joinTypes: Object.keys(state.used).filter((k) => k.startsWith("join:")).length,
+      streakBest: Game.longestRun(new Set(state.days)),
+      worldsDone: WORLDS.filter((w) => w.challenges.length && solvedIn(w) === w.challenges.length).length,
+      worldCount: WORLDS.filter((w) => w.challenges.length).length,
+      bossesDone: ids.filter((id) => byId[id].difficulty === 4).length,
+      reviews: state.stats.reviews,
+      dailyDone: dd.size,
+      dailyBest: Game.longestRun(dd),
+      speedRuns: state.stats.speedRuns,
+      bestSpeed: state.speed.best,
+      mistakes: mistakeTotal(),
+    };
+  }
+  // delay: ms before the first toast; null = unlock quietly (used on page load for old progress)
+  function checkAchievements(delay) {
+    const ctx = achCtx(), fresh = [];
+    for (const a of Game.ACHIEVEMENTS) if (!state.ach[a.id] && Game.achievementDone(a, ctx)) { state.ach[a.id] = Date.now(); fresh.push(a); }
+    if (!fresh.length) return;
+    save();
+    if (delay != null) fresh.forEach((a, k) => setTimeout(() => toast(`Achievement unlocked: <b>${esc(a.title)}</b>`, a.icon, 3200), delay + k * 3400));
+  }
+
+  // -- daily challenge: one per day, picked once from the worlds you have unlocked
+  function dailyToday() {
+    const t = today();
+    if (!byId[state.daily.pick[t]]) {
+      state.daily.pick[t] = Game.dailyPick(t, allChallenges.filter((c) => isUnlocked(c.world) && c.difficulty <= 3));
+      save();
+    }
+    return byId[state.daily.pick[t]];
+  }
+  const dailyDays = () => new Set(Object.keys(state.daily.done));
+  const dailyStreak = () => Game.streakOf(dailyDays(), today());
+  function completeDaily(helped) {
+    const t = today();
+    if (state.daily.done[t]) return null;
+    const xp = helped ? 0 : R.dailyBonus;
+    state.daily.done[t] = { id: dailyToday().id, at: Date.now(), xp };
+    save();
+    renderStats();
+    return { xp, streak: dailyStreak() };
+  }
+
+  // -- speed run: 5 random challenges, one clock. Hints and skips add time.
+  const speedRun = () => state.speed.run;
+  const speedElapsed = (r) => r.spent + r.penalty + (r.stepStart ? Date.now() - r.stepStart : 0);
+  function startSpeed() {
+    const pool = allChallenges.filter((c) => isUnlocked(c.world) && c.difficulty < 4);
+    const ids = Game.shuffle(pool, Math.random).slice(0, R.speedCount).map((c) => c.id);
+    state.speed.run = { ids, i: 0, spent: 0, penalty: 0, stepStart: null, stepHints: 0, results: [], startedAt: Date.now() };
+    save();
+    go("#/speed");
+  }
+  function speedStepDone(status) {
+    const r = state.speed.run;
+    const ms = r.stepStart ? Date.now() - r.stepStart : 0;
+    r.spent += ms;
+    if (status === "skipped") r.penalty += R.skipPenalty;
+    r.results[r.i] = { id: r.ids[r.i], ms, status, hints: r.stepHints };
+    r.stepStart = null;
+    r.stepHints = 0;
+    save();
+    return ms;
+  }
+  function speedNext() {
+    const r = state.speed.run;
+    r.i++;
+    if (r.i < r.ids.length) { save(); return route(); }
+    finishSpeed();
+  }
+  function finishSpeed() {
+    const r = state.speed.run, total = r.spent + r.penalty;
+    const solved = r.results.filter((x) => x.status === "solved").length;
+    const skipped = r.results.length - solved;
+    const sum = { at: Date.now(), total, solved, skipped, hints: r.results.reduce((s, x) => s + x.hints, 0), results: r.results, prevBest: state.speed.best };
+    sum.newBest = skipped === 0 && (state.speed.best == null || total < state.speed.best);
+    if (sum.newBest) state.speed.best = total;
+    state.speed.log.unshift({ at: sum.at, total, solved, skipped });
+    state.speed.log.length = Math.min(state.speed.log.length, 8);
+    state.stats.speedRuns++;
+    state.speed.last = sum;
+    state.speed.run = null;
+    save();
+    checkAchievements(1200);
+    go("#/speed/result");
+  }
+
+  const pageHead = (eyebrow, title, text) => `<div class="hero"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${text}</p></div></div>`;
+  const chLink = (id) => `<a href="#/w/${byId[id].world.id}/c/${id}">${esc(byId[id].title)}</a>`;
+
+  function renderArcade() {
+    setActiveNav("arcade");
+    const dc = dailyToday(), t = today(), done = state.daily.done[t], dd = dailyDays();
+    let dots = "";
+    for (let k = 13; k >= 0; k--) { const d = Game.addDays(t, -k); dots += `<span class="dot${dd.has(d) ? " on" : ""}${k === 0 ? " today" : ""}" title="${d}"></span>`; }
+    const run = state.speed.run, best = state.speed.best, log = state.speed.log;
+    view.innerHTML = pageHead("Arcade", "Daily challenge &amp; speed runs", "Short games on top of the course. Everything here uses challenges from the worlds you've unlocked.") + `<div class="arcade">
+      <div class="card arcade-card">
+        <div class="card-head"><div class="eyebrow">${I("calendar-days")}Daily challenge</div><span class="diff pill d${dc.difficulty}">${DIFF[dc.difficulty]}</span></div>
+        <h2>${esc(dc.title)}</h2>
+        <p class="muted">World ${dc.world.id}: ${esc(dc.world.title)}. One new challenge a day. Finish it for +${R.dailyBonus} bonus XP (none if you use a hint or the solution) and to extend your daily streak.</p>
+        <div class="stat-row"><div><b>${dailyStreak()}</b><span>day streak</span></div><div><b>${Game.longestRun(dd)}</b><span>best streak</span></div><div><b>${dd.size}</b><span>finished</span></div></div>
+        <div class="dots" aria-label="The last 14 days">${dots}</div>
+        <div class="actions"><button class="primary" id="dailyGo">${I("play")}${done ? "Play it again" : "Play today's challenge"}</button>
+          ${done ? `<span class="ok-note">${I("circle-check")}Done today${done.xp ? ` · +${done.xp} XP` : ""}</span>` : ""}</div>
+      </div>
+      <div class="card arcade-card">
+        <div class="card-head"><div class="eyebrow">${I("timer")}Speed run</div>${best != null ? `<span class="pill-stat">Best ${Game.fmtTime(best)}</span>` : ""}</div>
+        <h2>${R.speedCount} challenges, one clock</h2>
+        <ul class="rules">
+          <li>${R.speedCount} random challenges (Easy to Hard) from your unlocked worlds.</li>
+          <li>A hint adds ${Game.fmtTime(R.hintPenalty)}. Skipping a challenge adds ${Game.fmtTime(R.skipPenalty)}.</li>
+          <li>Solutions stay hidden until the run is over. Your best time counts only if you skip nothing.</li>
+        </ul>
+        ${log.length ? `<div class="runs">${log.slice(0, 4).map((x) => `<div><span>${ago(x.at)}</span><b>${Game.fmtTime(x.total)}</b><span>${x.solved}/${R.speedCount} solved</span></div>`).join("")}</div>` : ""}
+        <div class="actions">${run
+          ? `<button class="primary" id="speedGo">${I("timer")}Resume run (${run.i + 1}/${run.ids.length} · ${Game.fmtTime(speedElapsed(run))})</button><button class="ghost" id="speedQuit">${I("x")}Abandon</button>`
+          : `<button class="primary" id="speedGo">${I("timer")}Start a speed run</button>`}</div>
+      </div></div>`;
+    $("#dailyGo").onclick = () => (location.hash = "#/daily");
+    $("#speedGo").onclick = () => (run ? go("#/speed") : startSpeed());
+    if (run) $("#speedQuit").onclick = () => { if (confirm("Abandon this speed run?")) { state.speed.run = null; save(); renderArcade(); } };
+  }
+
+  function renderSpeedResult() {
+    setActiveNav("arcade");
+    const s = state.speed.last;
+    if (!s) return renderArcade();
+    const pen = (x) => x.hints * R.hintPenalty + (x.status === "skipped" ? R.skipPenalty : 0);
+    view.innerHTML = pageHead("Speed run", "Finished", s.newBest ? "A new personal best." : s.skipped ? "Skips count against your time, and a run with a skip can't set a best time." : "Nicely done.") + `<div class="card">
+      <div class="stat-row big"><div><b>${Game.fmtTime(s.total)}</b><span>total time</span></div><div><b>${s.solved}/${s.results.length}</b><span>solved</span></div>
+        <div><b>${s.skipped}</b><span>skipped</span></div><div><b>${s.hints}</b><span>hints</span></div>
+        <div><b>${state.speed.best != null ? Game.fmtTime(state.speed.best) : "-"}</b><span>best time${s.newBest ? " (new!)" : ""}</span></div></div>
+      <div class="table-wrap"><table class="result plain"><thead><tr><th>#</th><th>Challenge</th><th>Result</th><th>Time</th><th>Penalty</th></tr></thead><tbody>
+        ${s.results.map((x, i) => `<tr><td>${i + 1}</td><td>${chLink(x.id)}</td><td>${x.status === "solved" ? `<span class="hs ok">${I("circle-check")}</span> solved` : `<span class="hs error">${I("arrow-right")}</span> skipped`}</td><td>${Game.fmtTime(x.ms)}</td><td>${pen(x) ? "+" + Game.fmtTime(pen(x)) : ""}</td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="muted">Open a challenge above to read its solutions.</p>
+      <div class="actions"><button class="primary" id="againBtn">${I("rotate-ccw")}Run again</button><button id="arcadeBtn">${I("timer")}Back to Arcade</button></div></div>`;
+    $("#againBtn").onclick = startSpeed;
+    $("#arcadeBtn").onclick = () => (location.hash = "#/arcade");
+  }
+
+  function renderProgress() {
+    setActiveNav("progress");
+    const ctx = achCtx(), A = Game.ACHIEVEMENTS, got = A.filter((a) => state.ach[a.id]).length;
+    let h = pageHead("Progress", "Achievements &amp; mistake journal", `${got} of ${A.length} achievements unlocked. The journal below learns from your errors.`);
+    h += `<h2 class="section-title">${I("trophy")}Achievements</h2><div class="ach-grid">`;
+    for (const a of A) {
+      const on = state.ach[a.id], val = Math.min(a.goal, Math.max(0, a.get(ctx)));
+      h += `<div class="ach${on ? " on" : ""}"><span class="tile">${I(on ? a.icon : "lock", "lg")}</span><div><b>${esc(a.title)}</b><p>${esc(a.desc)}</p>
+        ${on ? `<span class="when">Unlocked ${ago(on)}</span>` : a.goal > 1 ? `<div class="progress"><div style="width:${(val / a.goal) * 100}%"></div></div><span class="when">${val} / ${a.goal}</span>` : ""}</div></div>`;
+    }
+    h += `</div><h2 class="section-title">${I("book-open")}Mistake journal</h2>`;
+    const j = state.mistakes, total = mistakeTotal();
+    if (!total) h += `<div class="card"><p class="muted" style="margin:0">Nothing here yet. Whenever a query errors or gives the wrong result in a challenge, it's logged here by kind, with the ones you make most often first and a tip for each.</p></div>`;
+    else {
+      const keys = Game.MISTAKE_ORDER.filter((k) => j.counts[k]).sort((a, b) => j.counts[b] - j.counts[a]);
+      const max = j.counts[keys[0]];
+      h += `<div class="card journal"><div class="journal-top"><span><b>${total}</b> mistake${total === 1 ? "" : "s"} logged</span><button class="ghost" id="clearJournal">${I("trash-2")}Clear journal</button></div>`;
+      for (const k of keys) {
+        const info = Game.MISTAKES[k], recent = j.recent.filter((x) => x.key === k);
+        const details = {};
+        recent.forEach((x) => { if (x.detail) details[x.detail] = (details[x.detail] || 0) + 1; });
+        const often = Object.entries(details).sort((a, b) => b[1] - a[1]).slice(0, 3);
+        const seen = [...new Set(recent.map((x) => x.id))].filter((id) => byId[id]).slice(0, 3);
+        h += `<div class="mrow"><div class="mhead">${I(info.icon)}<b>${esc(info.title)}</b><span class="mcount">${j.counts[k]}</span></div>
+          <div class="mbar"><div style="width:${(j.counts[k] / max) * 100}%"></div></div><p class="mtip">${esc(info.tip)}</p>
+          ${often.length ? `<div class="mmeta">Often: ${often.map(([d, n]) => `<code>${esc(d.length > 40 ? d.slice(0, 40) + "…" : d)}</code>${n > 1 ? ` ×${n}` : ""}`).join(" ")}</div>` : ""}
+          ${seen.length ? `<div class="mmeta">Seen in: ${seen.map(chLink).join(", ")}</div>` : ""}</div>`;
+      }
+      h += `<h3 class="recent-title">Latest</h3>` + j.recent.slice(0, 8).filter((x) => byId[x.id]).map((x) =>
+        `<div class="recent"><span class="hs ${["syntax", "incomplete", "no-column", "no-table", "no-function", "ambiguous", "misuse", "constraint", "other"].includes(x.key) ? "error" : "wrong"}">${I(Game.MISTAKES[x.key].icon)}</span><span>${chLink(x.id)}</span><span class="muted">${esc(Game.MISTAKES[x.key].title)}${x.detail ? `: <code>${esc(x.detail.length > 30 ? x.detail.slice(0, 30) + "…" : x.detail)}</code>` : ""}</span><span class="when">${since(x.at)}</span></div>`).join("") + `</div>`;
+    }
+    view.innerHTML = h;
+    if (total) $("#clearJournal").onclick = () => { if (confirm("Clear the mistake journal?")) { state.mistakes = { counts: {}, recent: [] }; save(); renderProgress(); } };
+  }
+
   // ----------------------------------------------------------------- router
   function route() {
     const h = location.hash || "#/map";
     let m;
     window.scrollTo(0, 0);
+    clearInterval(clock);
     if (h === "#/sandbox") return renderSandbox();
+    if (h === "#/arcade") return renderArcade();
+    if (h === "#/progress") return renderProgress();
+    if (h === "#/daily") { const c = dailyToday(); return renderChallenge(c.world, c, "daily"); }
+    if (h === "#/speed") {
+      const r = speedRun();
+      if (!r) return renderArcade();
+      const c = byId[r.ids[r.i]];
+      return renderChallenge(c.world, c, "speed");
+    }
+    if (h === "#/speed/result") return renderSpeedResult();
     if ((m = h.match(/^#\/w\/(\d+)(?:\/(lesson|c\/([^/]+)(\/review)?))?$/))) {
       const w = WORLDS.find((x) => x.id == m[1]);
       if (w && isUnlocked(w)) {
-        if (m[3] && byId[m[3]]) return renderChallenge(w, byId[m[3]], !!m[4]);
+        if (m[3] && byId[m[3]]) return renderChallenge(w, byId[m[3]], m[4] ? "review" : null);
         if (m[2] === "lesson" || !w.challenges.some((c) => state.solved[c.id])) return renderLesson(w);
         const next = w.challenges.find((c) => !state.solved[c.id]);
         return next ? renderChallenge(w, next) : renderLesson(w);
@@ -812,6 +1091,7 @@
   $("#practiceBtn").onclick = practice;
   addEventListener("hashchange", route);
   renderSchema();
+  checkAchievements(null); // progress from before achievements existed unlocks quietly
   renderStats();
   route();
 })();

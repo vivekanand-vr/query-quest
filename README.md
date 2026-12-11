@@ -32,6 +32,8 @@ Your progress is saved in the browser (localStorage). Use **Export progress** on
 5. **Practice** every day for 10 minutes. It brings back solved challenges when they are due (spaced repetition): the ones you needed a hint or the solution for come back sooner, the ones you solve cleanly come back later and later (1, 3, 7, 14, 30, 60 days). A badge on **Practice** shows how many are due; when none are, it picks a new challenge. Re-solving from memory beats re-reading.
 6. **Sandbox** is a free database to play with: try `DELETE`, `DROP`, anything. **Reset database** restores it. **Explain** works here too.
 7. **Schema** (top bar) shows every table and column at any time.
+8. **Arcade** has two short games. The **daily challenge** is one challenge a day from the worlds you've unlocked: finish it for +10 bonus XP (none if you use help) and a daily streak. A **speed run** is 5 random challenges against one clock: a hint adds 0:30, a skip adds 1:00, and solutions stay hidden until it's over. Your best time counts only when you skip nothing.
+9. **Progress** has your **achievements** (24 of them, such as "10 solved without hints", "First recursive CTE", "Used 3 JOIN types", "7-day streak") and your **mistake journal**. The journal logs every error and wrong answer by kind (syntax errors, unknown columns, wrong order…), shows the ones you make most often first with a short tip for each, and links to the challenges where they happened.
 
 | Difficulty | XP | | Rank | needs |
 |---|---|---|---|---|
@@ -128,6 +130,9 @@ play.html                 ← open this
 app/
   app.js, style.css       game engine & UI
   checker.js              compares your result with the expected result
+  explain.js              "Explain my query": splits a SELECT into its steps
+  editor.js               highlighting, autocomplete and error positions for the query box
+  game.js                 rules for achievements, the daily challenge, speed runs and the mistake journal
   worlds/w00…w12-*.js     lessons + challenges (one file per world)
   data.js                 the dataset, embedded for the browser
   vendor/                 sql.js (SQLite compiled to WebAssembly) and the Lucide icons
@@ -176,12 +181,6 @@ You'll learn standard SQL. When you move to another database, these are the thin
 ## 8. Planned features
 
 Ideas for future versions, in rough order of priority.
-
-### More game
-- **Achievements:** "10 solved without hints", "First recursive CTE", "Used 3 JOIN types", "7-day streak".
-- **Speed runs:** a timed mode with 5 random challenges from unlocked worlds.
-- **Daily challenge:** one challenge per day, with its own streak.
-- **Mistake journal:** keeps a log of your errors and shows the most common ones.
 
 ### More content
 - **A second dataset** (for example a music-streaming app or a hospital) for practice on data you haven't memorised.

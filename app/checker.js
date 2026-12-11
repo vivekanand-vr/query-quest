@@ -33,15 +33,15 @@
 
   // expected/actual: {columns, values} or null
   function compare(expected, actual, ordered) {
-    if (!actual) return { ok: false, reason: "Your SQL did not return any table. Did you write a SELECT?" };
+    if (!actual) return { ok: false, code: "no-result", reason: "Your SQL did not return any table. Did you write a SELECT?" };
     const ec = expected ? expected.columns.length : 0;
     const ac = actual.columns.length;
     if (ec !== ac)
-      return { ok: false, reason: `Expected ${ec} column${ec === 1 ? "" : "s"}, you returned ${ac}. Check what you put after SELECT.` };
+      return { ok: false, code: "columns", reason: `Expected ${ec} column${ec === 1 ? "" : "s"}, you returned ${ac}. Check what you put after SELECT.` };
     const ev = expected.values.map(rowKey);
     const av = actual.values.map(rowKey);
     if (ev.length !== av.length)
-      return { ok: false, reason: `Expected ${ev.length} row${ev.length === 1 ? "" : "s"}, you returned ${av.length}. Check your filters / joins / grouping.` };
+      return { ok: false, code: "rows", reason: `Expected ${ev.length} row${ev.length === 1 ? "" : "s"}, you returned ${av.length}. Check your filters / joins / grouping.` };
     if (ordered) {
       for (let i = 0; i < ev.length; i++) {
         if (ev[i] !== av[i]) {
@@ -49,6 +49,7 @@
           const sameSet = es.every((x, j) => x === as[j]);
           return {
             ok: false,
+            code: sameSet ? "order" : "values",
             reason: sameSet
               ? "Right rows, wrong order. Check your ORDER BY."
               : `Row ${i + 1} differs from the expected result. Check your columns and calculations.`,
@@ -59,7 +60,7 @@
     }
     const es = [...ev].sort(), as = [...av].sort();
     for (let i = 0; i < es.length; i++)
-      if (es[i] !== as[i]) return { ok: false, reason: "Same number of rows, but some values differ. Check calculations, rounding and filters." };
+      if (es[i] !== as[i]) return { ok: false, code: "values", reason: "Same number of rows, but some values differ. Check calculations, rounding and filters." };
     return { ok: true };
   }
 
