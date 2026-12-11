@@ -558,3 +558,56 @@ table.result.plain .hs { display: inline-flex; vertical-align: -3px; margin-righ
   .rank { width: 56px; }
   .rank-name { font-size: .7rem; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* dataset switch (Sandbox, Schema panel) and map sections */
+.seg { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.seg button { border: 0; background: transparent; padding: 4px 12px; font-size: .8rem; color: var(--muted); border-radius: 6px; }
+.seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
+.seg.wide { display: flex; margin: 12px 18px 0; }
+.seg.wide button { flex: 1; justify-content: center; }
+.section-note { margin: -6px 0 14px; font-size: .88rem; }
+.section-title + .section-note { max-width: 680px; }
+
+/* query-plan challenges */
+.plan { margin: 8px 0 12px; }
+.plan pre.plan-q { margin: 0 0 4px; font-size: .78rem; }
+.plan-line { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: .8rem; padding: 4px 10px; border-left: 3px solid var(--border-strong); background: var(--surface-2); margin-bottom: 2px; border-radius: 0 6px 6px 0; }
+.plan-line.ok { border-color: var(--success); }
+.plan-line.warn { border-color: var(--warning); }
+.plan-line.bad { border-color: var(--danger); background: var(--danger-soft); }
+.plan-goals { margin: 6px 0 0; padding-left: 20px; font-size: .9rem; }
+
+/* mock interview bar */
+.iv-bar.low b { color: var(--danger); }
+.iv-tabs { display: inline-flex; gap: 6px; margin-left: 6px; }
+.iv-tab { padding: 2px 10px; font-size: .8rem; min-width: 30px; justify-content: center; }
+.iv-tab.on { border-color: var(--accent); color: var(--accent); }
+.iv-tab.ok { background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 40%, transparent); }
+
+/* PostgreSQL versions of solutions */
+.pg-switch { float: right; font-size: .78rem; font-weight: 500; color: var(--muted); margin-top: 1px; }
+.pg-block { margin-top: 10px; padding: 8px 12px 10px; border: 1px solid color-mix(in srgb, var(--info) 30%, transparent); border-radius: var(--radius-sm); background: var(--info-soft); }
+.pg-block pre.sql { margin: 6px 0; background: var(--code-bg); }
+.pg-head { display: flex; align-items: center; gap: 6px; font-size: .74rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--info); }
+.pg-block.none { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: var(--faint); background: none; border-style: dashed; border-color: var(--border-strong); }
+.pg-notes { margin: 4px 0 0; padding-left: 18px; font-size: .84rem; color: var(--muted); }
+
+/* compact layout setting */
+[data-density="compact"] body { font-size: 14px; }
+[data-density="compact"] main { padding: 16px 20px 40px; }
+[data-density="compact"] .card { padding: 14px 18px; margin-bottom: 10px; }
+[data-density="compact"] .card h2 { margin: 4px 0 6px; font-size: 1.15rem; }
+[data-density="compact"] .hero { margin-bottom: 16px; }
+[data-density="compact"] .hero h1 { font-size: 1.55rem; margin-bottom: 4px; }
+[data-density="compact"] .world-card { padding: 13px; gap: 7px; }
+[data-density="compact"] .ch-item { padding: 4px 9px; }
+[data-density="compact"] .lesson p, [data-density="compact"] .lesson li { margin-top: 2px; margin-bottom: 2px; }
+[data-density="compact"] .lesson h2 { margin-top: 22px; }
+[data-density="compact"] textarea.editor, [data-density="compact"] .ed-hl { padding: 10px 12px; line-height: 1.5; }
+[data-density="compact"] textarea.editor { min-height: 120px; }
+[data-density="compact"] table.result td { padding: 2px 10px; }
+[data-density="compact"] table.result th { padding: 5px 10px; }
+[data-density="compact"] .actions { margin-top: 8px; }
+[data-density="compact"] .feedback, [data-density="compact"] .hintbox { margin-top: 8px; padding: 7px 12px; }
+[data-density="compact"] .topbar { height: 48px; }
+[data-density="compact"] .sidebar { top: 64px; }

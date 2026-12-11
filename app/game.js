@@ -88,6 +88,7 @@
     misuse: { icon: "chart-column", title: "Aggregates in the wrong place", tip: "An aggregate (COUNT, SUM, AVG…) can't go in WHERE. Filter rows with WHERE, and filter groups with HAVING." },
     constraint: { icon: "key-round", title: "Constraint errors", tip: "The change broke a rule of the table: a missing NOT NULL value, a duplicate key or a missing column. Compare with the table's definition in Schema." },
     other: { icon: "triangle-alert", title: "Other SQL errors", tip: "Read the message: it names the problem. Try the query in the Sandbox, one clause at a time." },
+    plan: { icon: "gauge", title: "Query plan not improved", tip: "Look at the columns the query filters and sorts on. An index only helps when its first column is one the WHERE clause compares directly, and wrapping a column in a function (lower(), strftime()) hides it from a plain index." },
     "no-result": { icon: "circle-x", title: "No result table", tip: "The query didn't return rows. Challenges need a SELECT (or, for data changes, a statement the check query can read afterwards)." },
     columns: { icon: "circle-x", title: "Wrong columns", tip: "Compare the columns the prompt names with your SELECT list: how many, and in what order. Column names don't matter, order does." },
     rows: { icon: "circle-x", title: "Wrong number of rows", tip: "Too many rows often means a JOIN repeats rows or a filter is missing (try DISTINCT or GROUP BY); too few means a filter or INNER JOIN is dropping rows, or NULLs are in the way." },
@@ -111,10 +112,18 @@
     return { key: "other", detail: msg };
   }
 
+  // Mock interview verdicts
+  function verdict(score) {
+    return score >= 85 ? { label: "Strong hire", text: "That would turn heads in a real interview." }
+      : score >= 65 ? { label: "Hire", text: "A solid result. Review the one you missed and you're ready." }
+      : score >= 40 ? { label: "Borderline", text: "Close. Practise the topics of the problems you missed, then try again." }
+      : { label: "Not yet", text: "Interviews are a skill. Read the solutions, practise those worlds, and go again." };
+  }
+
   // ------------------------------------------------------------ achievements
   // ctx (built by the app): solved, clean (no hint or solution), firstTry, used (feature → count),
   // joinTypes, streakBest, worldsDone, worldCount, bossesDone, reviews, dailyDone, dailyBest,
-  // speedRuns, bestSpeed (ms of the best run without skips, or null), mistakes
+  // speedRuns, bestSpeed (ms of the best run without skips, or null), mistakes, interviews, bestInterview, plansSolved
   const ACHIEVEMENTS = [
     { id: "first-query", icon: "sparkles", title: "First Query", desc: "Solve your first challenge.", goal: 1, get: (c) => c.solved },
     { id: "solved-25", icon: "check", title: "Getting Warm", desc: "Solve 25 challenges.", goal: 25, get: (c) => c.solved },
@@ -139,11 +148,15 @@
     { id: "daily-7", icon: "calendar-days", title: "Daily Habit", desc: "Finish the daily challenge 7 days in a row.", goal: 7, get: (c) => c.dailyBest },
     { id: "speed-1", icon: "timer", title: "Quick Draw", desc: "Finish a speed run.", goal: 1, get: (c) => c.speedRuns },
     { id: "speed-demon", icon: "timer", title: "Speed Demon", desc: "Finish a speed run in under 5:00 without skipping.", goal: 1, get: (c) => (c.bestSpeed != null && c.bestSpeed <= RULES.speedDemon ? 1 : 0) },
+    { id: "index-5", icon: "gauge", title: "Index Whisperer", desc: "Solve 5 query-plan challenges: make slow queries use an index.", goal: 5, get: (c) => c.plansSolved },
+    { id: "interview-1", icon: "briefcase", title: "Interview Ready", desc: "Finish a mock interview.", goal: 1, get: (c) => c.interviews },
+    { id: "interview-hire", icon: "briefcase", title: "You're Hired", desc: "Score 65 or more in a mock interview.", goal: 65, get: (c) => c.bestInterview },
+    { id: "interview-perfect", icon: "trophy", title: "Flawless Interview", desc: "Score 100 in a mock interview.", goal: 100, get: (c) => c.bestInterview },
     { id: "mistakes-25", icon: "book-open", title: "Fail Forward", desc: "Make 25 mistakes. Every one is in your journal, and every one taught you something.", goal: 25, get: (c) => c.mistakes },
   ];
   const achievementDone = (a, ctx) => a.get(ctx) >= a.goal;
 
-  const api = { dayStr, parseDay, addDays, streakOf, longestRun, dailyPick, shuffle, fmtTime, RULES, features, MISTAKES, MISTAKE_ORDER, classify, ACHIEVEMENTS, achievementDone };
+  const api = { dayStr, parseDay, addDays, streakOf, longestRun, dailyPick, shuffle, fmtTime, RULES, features, MISTAKES, MISTAKE_ORDER, classify, verdict, ACHIEVEMENTS, achievementDone };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Game = api;
 })(this);

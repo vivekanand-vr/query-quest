@@ -33,29 +33,41 @@
   };
 
   // ------------------------------------------------------------------ engine
-  let SQL, baseBytes, sandboxDb;
-  const SCHEMA = {}; // table -> column names, for autocomplete
+  let SQL, sandboxDb;
+  // Datasets: ShopVerse (the course) and StreamBeat (a second one, when its files are present).
+  // key -> { key, name, bytes (pristine copy), schema: table -> columns (for autocomplete), info() }
+  const DS = {};
+  const sandboxDbs = {};
+  let activeDs = "shop"; // the dataset the Schema panel shows by default
   try {
     const bin = Uint8Array.from(atob(window.SQL_WASM_B64), (c) => c.charCodeAt(0));
     SQL = await initSqlJs({ wasmBinary: bin });
-    const base = new SQL.Database();
-    base.exec(window.SEED_SQL);
-    for (const [t] of base.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values)
-      SCHEMA[t] = base.exec(`PRAGMA table_info("${t}")`)[0].values.map((c) => c[1]);
-    baseBytes = base.export();
-    base.close();
-    sandboxDb = freshDb();
+    const loadDataset = (key, name, seed, info) => {
+      const base = new SQL.Database();
+      base.exec(seed);
+      const schema = {};
+      for (const [t] of base.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values)
+        schema[t] = base.exec(`PRAGMA table_info("${t}")`)[0].values.map((c) => c[1]);
+      DS[key] = { key, name, bytes: base.export(), schema, info };
+      base.close();
+    };
+    loadDataset("shop", "ShopVerse", window.SEED_SQL, () => TABLE_INFO);
+    if (window.SEED_SQL_MUSIC) loadDataset("music", "StreamBeat", window.SEED_SQL_MUSIC, () => window.MUSIC_TABLE_INFO || {});
   } catch (e) {
     view.innerHTML = `<div class="feedback err">${I("triangle-alert")}<div>Could not start the SQL engine: ${esc(e.message)}</div></div>`;
     return;
   }
-  function freshDb() { return new SQL.Database(baseBytes); }
+  function freshDb(ds = "shop") { return new SQL.Database(DS[ds].bytes); }
+  function sandboxFor(ds) { return sandboxDbs[ds] || (sandboxDbs[ds] = freshDb(ds)); }
+  const dsOfWorld = (w) => w.dataset || "shop";
+  const dsOf = (ch) => dsOfWorld(ch.world);
 
   // ------------------------------------------------------------------- state
   const state = Object.assign(
-    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", review: {}, history: {},
+    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", sandboxMusic: "", sandboxDs: "shop", review: {}, history: {},
       ach: {}, used: {}, stats: { reviews: 0, firstTry: 0, speedRuns: 0 }, daily: { pick: {}, done: {} },
-      speed: { run: null, last: null, best: null, log: [] }, mistakes: { counts: {}, recent: [] } },
+      speed: { run: null, last: null, best: null, log: [] }, mistakes: { counts: {}, recent: [] },
+      interview: { run: null, last: null, best: 0, log: [] }, settings: { sound: false, compact: false, pg: false } },
     JSON.parse(localStorage.getItem(STORE) || "{}")
   );
   const save = () => localStorage.setItem(STORE, JSON.stringify(state));
@@ -71,11 +83,15 @@
 
   const xpNow = () => [state.solved, state.daily.done].reduce((t, o) => t + Object.values(o).reduce((s, v) => s + (v.xp || 0), 0), 0);
   const solvedIn = (w) => w.challenges.filter((c) => state.solved[c.id]).length;
+  // A world opens when 60% of the world before it (or the one named in its `after` field) is solved.
   function isUnlocked(w) {
-    const i = WORLDS.indexOf(w);
-    if (i <= 0 || state.unlockAll) return true;
-    const prev = WORLDS[i - 1];
-    return solvedIn(prev) >= Math.ceil(prev.challenges.length * UNLOCK_RATIO);
+    if (state.unlockAll) return true;
+    const prev = w.after !== undefined ? WORLDS.find((x) => x.id === w.after) : WORLDS[WORLDS.indexOf(w) - 1];
+    return !prev || solvedIn(prev) >= Math.ceil(prev.challenges.length * UNLOCK_RATIO);
+  }
+  function nextWorld(w) {
+    const n = WORLDS[WORLDS.indexOf(w) + 1];
+    return n && n.after === undefined ? n : WORLDS.find((x) => x.after === w.id) || null;
   }
   function dayStr(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   function streak() {
@@ -252,6 +268,30 @@
       ${panel("Extra in your result", extra, act.columns, "row-extra", "None. You have no rows that shouldn't be there.")}</div></div>`;
   }
 
+  // ---------------------------------------------- query-plan challenges ("make this use an index")
+  const planClass = (d) => (/^SCAN (?!CONSTANT)/.test(d) && !/USING (COVERING )?INDEX/.test(d) ? "bad" : /USE TEMP B-TREE/.test(d) ? "warn" : /^SEARCH|USING/.test(d) ? "ok" : "");
+  function planHTML(r) {
+    return `<div class="result-meta">Query plan after your statements</div>` + r.plans.map((p) =>
+      `<div class="plan"><pre class="sql plan-q">${highlight(p.query)}</pre>${p.lines.map((l) => `<div class="plan-line ${planClass(l)}">${esc(l)}</div>`).join("")}</div>`).join("");
+  }
+  const GOAL_TEXT = {
+    full_scans: (n) => (n ? `at most ${n} whole-table scan${n === 1 ? "" : "s"} (a plain SCAN)` : "no whole-table scan (no plain SCAN)"),
+    any_scans: (n) => (n ? `at most ${n} SCAN step${n === 1 ? "" : "s"}` : "no SCAN at all: every table is reached with SEARCH"),
+    temp_sorts: (n) => (n ? `${n} separate sort step${n === 1 ? "" : "s"}` : "no separate sort step (no USE TEMP B-TREE)"),
+    covering: (n) => (n ? "a COVERING INDEX, so the table itself isn't opened" : "no covering index needed"),
+    index_uses: (n) => `${n} index lookup${n === 1 ? "" : "s"}`,
+  };
+  function planGoalsHTML(ch) {
+    const e = expectedFor(ch);
+    return `<ul class="plan-goals">${e.columns.map((m, i) => `<li>${esc(GOAL_TEXT[m](e.values[0][i]))}</li>`).join("")}</ul>`;
+  }
+  function planMiss(exp, act) {
+    const msg = { full_scans: "A table is still being read in full (a plain SCAN).", any_scans: "The plan still has a SCAN step. Aim for a SEARCH on every table.",
+      temp_sorts: "There is still a separate sort step (USE TEMP B-TREE).", covering: "The index isn't covering: SQLite still has to open the table.", index_uses: "The plan doesn't use the index lookups it should." };
+    const out = exp.columns.filter((m, i) => exp.values[0][i] !== act.values[0][i]).map((m) => msg[m]);
+    return (out.join(" ") || "The plan isn't what the challenge asks for.") + " Compare with the plan below.";
+  }
+
   // --------------------------------------------------- explain my query
   function explainHTML(sql, db, opts) {
     const p = Explain.plan(sql, opts);
@@ -307,11 +347,11 @@
   }
 
   // Compiles (without running) a prefix of a query, to find where the parser stopped.
-  function probe(sql) {
-    try { for (const s of sandboxDb.iterateStatements(sql)) s.free(); return null; }
+  function probeIn(ds, sql) {
+    try { for (const s of sandboxFor(ds).iterateStatements(sql)) s.free(); return null; }
     catch (e) { return e.message; }
   }
-  const EDITOR = { highlight, schema: SCHEMA, keywords: [...KW], functions: [...FN], probe };
+  const editorFor = (ds) => ({ highlight, schema: DS[ds].schema, keywords: [...KW], functions: [...FN], probe: (q) => probeIn(ds, q) });
   const where = (loc) => (loc ? ` (line ${loc.line}, column ${loc.col})` : "");
   const since = (ms) => {
     const m = Math.floor((Date.now() - ms) / 6e4);
@@ -343,13 +383,9 @@
 
   // Run a challenge's SQL in a fresh copy of the database.
   function execFor(ch, sql) {
-    const db = freshDb();
-    try {
-      if (ch.setup) db.exec(ch.setup);
-      const r = Checker.runAll(db, sql);
-      if (ch.check) return { result: Checker.runAll(db, ch.check).result, own: r.result, statements: r.statements };
-      return r;
-    } finally { db.close(); }
+    const db = freshDb(dsOf(ch));
+    try { return Checker.runChallenge(db, ch, sql); }
+    finally { db.close(); }
   }
   const expectedCache = {};
   function expectedFor(ch) {
@@ -358,7 +394,7 @@
   }
 
   // Lessons: highlight <pre class="sql"> and give each a Run button with an inline result.
-  function enhanceCode(root) {
+  function enhanceCode(root, ds = "shop") {
     root.querySelectorAll("pre.sql").forEach((pre) => {
       const code = dedent(pre.textContent);
       pre.innerHTML = highlight(code);
@@ -373,7 +409,7 @@
           out.className = "inline-result";
           pre.after(out);
         } else if (out.innerHTML) { out.innerHTML = ""; return; }
-        const db = freshDb();
+        const db = freshDb(ds);
         try { out.innerHTML = tableHTML(Checker.runAll(db, code).result, 50); }
         catch (e) { out.innerHTML = fb("err", "triangle-alert", esc(e.message)); }
         finally { db.close(); }
@@ -400,8 +436,15 @@
       <div class="${due ? "due-stat" : ""}" ${due ? `role="button" tabindex="0" id="dueStat" title="Start reviewing"` : ""}><b>${due}</b><span>due for review</span></div></div></div>
       <div class="daily-banner" id="dailyBanner" role="button" tabindex="0">${I("calendar-days")}<div><b>Daily challenge</b>
         <span>${state.daily.done[today()] ? "Done for today. Come back tomorrow." : esc(dailyToday().title)}</span></div><span class="streak-note">${I("flame")}${dailyStreak()}</span>${I("chevron-right")}</div>
-      <div class="worlds">`;
-    for (const w of WORLDS) {
+      `;
+    const groups = [{ title: null, worlds: WORLDS.filter((w) => dsOfWorld(w) === "shop") }];
+    const musicWorlds = WORLDS.filter((w) => dsOfWorld(w) === "music");
+    if (DS.music && musicWorlds.length) groups.push({ title: "Second dataset: StreamBeat", note: `A music-streaming service with new tables, so you practise on data you haven't memorised. It opens when you've solved 60% of World ${musicWorlds[0].after ?? 0}.`, worlds: musicWorlds });
+    for (const g of groups) {
+      if (!g.worlds.length) continue;
+      if (g.title) h += `<h2 class="section-title">${I("music")}${esc(g.title)}</h2><p class="muted section-note">${esc(g.note)}</p>`;
+      h += `<div class="worlds">`;
+      for (const w of g.worlds) {
       const n = solvedIn(w), t = w.challenges.length, un = isUnlocked(w), done = n === t && t > 0;
       const stateHTML = !un ? `<span class="state">${I("lock")}Locked</span>` : done ? `<span class="state done">${I("circle-check")}Complete</span>` : "";
       h += `<div class="world-card ${un ? "" : "locked"} ${done ? "done" : ""}" data-world="${w.id}" tabindex="0" role="button" aria-label="World ${w.id}: ${esc(w.title)}">
@@ -411,9 +454,14 @@
         <div class="chips">${(w.keywords || []).slice(0, 8).map((k) => `<span>${esc(k)}</span>`).join("")}</div>
         <div class="progress"><div style="width:${t ? (n / t) * 100 : 0}%"></div></div>
         <div class="meta"><span>${n} / ${t} solved</span><span>${w.challenges.reduce((s, c) => s + XP[c.difficulty], 0)} XP</span></div></div>`;
+      }
+      h += `</div>`;
     }
-    h += `</div><div class="settings">
+    h += `<div class="settings">
       <label class="switch"><input type="checkbox" id="unlockAll" ${state.unlockAll ? "checked" : ""}> Unlock all worlds</label>
+      <label class="switch"><input type="checkbox" id="optSound" ${state.settings.sound ? "checked" : ""}> Sound</label>
+      <label class="switch"><input type="checkbox" id="optCompact" ${state.settings.compact ? "checked" : ""}> Compact layout</label>
+      ${window.PG_SOLUTIONS ? `<label class="switch"><input type="checkbox" id="optPg" ${state.settings.pg ? "checked" : ""}> PostgreSQL versions</label>` : ""}
       <span class="spacer"></span>
       <button class="ghost" id="exportBtn">${I("download")}Export progress</button>
       <button class="ghost" id="importBtn">${I("upload")}Import</button>
@@ -435,6 +483,9 @@
     $("#dailyBanner").onclick = () => (location.hash = "#/arcade");
     $("#dailyBanner").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); location.hash = "#/arcade"; } };
     $("#unlockAll").onchange = (e) => { state.unlockAll = e.target.checked; save(); renderMap(); };
+    $("#optSound").onchange = (e) => { state.settings.sound = e.target.checked; save(); sfx("ok"); };
+    $("#optCompact").onchange = (e) => { state.settings.compact = e.target.checked; save(); applyDensity(); };
+    if ($("#optPg")) $("#optPg").onchange = (e) => { state.settings.pg = e.target.checked; save(); };
     $("#resetBtn").onclick = () => {
       if (confirm("Erase all progress, XP and saved drafts?")) { localStorage.removeItem(STORE); location.reload(); }
     };
@@ -465,8 +516,8 @@
       h += `<div class="ch-item ${activeId === c.id ? "active" : ""}" data-go="#/w/${w.id}/c/${c.id}" title="${esc(c.title)}">
         ${st}<span class="t">${i + 1}. ${esc(c.title)}</span><span class="diff d${c.difficulty}" title="${DIFF[c.difficulty]}"></span></div>`;
     });
-    const i = WORLDS.indexOf(w);
-    if (WORLDS[i + 1]) h += `<div class="side-sep"></div><div class="ch-item" data-go="#/w/${WORLDS[i + 1].id}"><span class="st">${I("arrow-right")}</span><span class="t">Next world</span></div>`;
+    const nw = nextWorld(w);
+    if (nw) h += `<div class="side-sep"></div><div class="ch-item" data-go="#/w/${nw.id}"><span class="st">${I("arrow-right")}</span><span class="t">Next world</span></div>`;
     return h;
   }
   function wireSidebar() {
@@ -488,7 +539,8 @@
       <div class="actions" style="margin-top:28px">${w.challenges[0] ? `<button class="primary" id="startBtn">Start the challenges${I("arrow-right")}</button>` : ""}</div>
       </div></section></div>`;
     wireSidebar();
-    enhanceCode(view);
+    activeDs = dsOfWorld(w);
+    enhanceCode(view, activeDs);
     const sb = $("#startBtn");
     if (sb) sb.onclick = () => (location.hash = `#/w/${w.id}/c/${(w.challenges.find((c) => !state.solved[c.id]) || w.challenges[0]).id}`);
   }
@@ -498,10 +550,13 @@
     const solved = !!state.solved[ch.id];
     const run0 = mode === "speed" ? speedRun() : null;
     const speed = !!run0 && run0.ids[run0.i] === ch.id;
+    const ivRun = mode === "interview" ? state.interview.run : null;
+    const iv = !!ivRun && ivRun.ids.includes(ch.id);
+    const timed = speed || iv; // timed games: blank editor, no solutions, no sidebar
     const daily = mode === "daily" && ch === dailyToday();
-    const review = (mode === "review" || daily || speed) && solved; // solved before: recall it from memory
-    const plainReview = review && !daily && !speed;
-    setActiveNav(speed || daily ? "arcade" : review ? "practice" : "map");
+    const review = (mode === "review" || daily || timed) && solved; // solved before: recall it from memory
+    const plainReview = review && !daily && !timed;
+    setActiveNav(timed || daily ? "arcade" : review ? "practice" : "map");
     const stepDone0 = speed && !!run0.results[run0.i];
     if (speed && !stepDone0 && !run0.stepStart) { run0.stepStart = Date.now(); save(); }
     const idx = w.challenges.indexOf(ch);
@@ -512,14 +567,15 @@
     const nextDue = () => dueList().filter((c) => c !== ch);
     const dailyBanner = daily ? `<div class="review-banner daily">${I("calendar-days")}<div><b>Daily challenge.</b> ${solved ? "You've solved this one before, so do it from memory. " : ""}Finish it today for +${R.dailyBonus} bonus XP (none with a hint or the solution) and to keep your daily streak (${dailyStreak()} so far).</div></div>` : "";
     const speedBar = speed ? `<div class="speed-bar">${I("timer")}<b id="speedClock">0:00</b><span>Challenge ${run0.i + 1} of ${run0.ids.length}</span><span class="spacer"></span><span id="speedPen" class="pen"></span></div>` : "";
-    view.innerHTML = `<div class="world-layout${speed ? " solo" : ""}">${speed ? "" : `<aside class="sidebar">${sidebarHTML(w, ch.id)}</aside>`}<section>
+    const ivBar = iv ? `<div class="speed-bar iv-bar">${I("briefcase")}<b id="ivClock">${Game.fmtTime(Math.max(0, ivRun.deadline - Date.now()))}</b><span class="iv-tabs">${ivRun.ids.map((id, k) => `<button class="iv-tab${id === ch.id ? " on" : ""}${ivRun.results[id] && ivRun.results[id].solved ? " ok" : ""}" data-k="${k}" title="${esc(byId[id].title)}">${k + 1}</button>`).join("")}</span><span class="spacer"></span><span class="pen">No hints · ${IV.minutes} min</span></div>` : "";
+    view.innerHTML = `<div class="world-layout${timed ? " solo" : ""}">${timed ? "" : `<aside class="sidebar">${sidebarHTML(w, ch.id)}</aside>`}<section>
       <div class="card">
-        ${speedBar}<div class="card-head"><div class="eyebrow">${daily ? "Daily · " : plainReview ? "Review · " : ""}World ${w.id} · Challenge ${idx + 1} of ${w.challenges.length}</div>
+        ${speedBar}${ivBar}<div class="card-head"><div class="eyebrow">${daily ? "Daily · " : plainReview ? "Review · " : ""}World ${w.id} · Challenge ${idx + 1} of ${w.challenges.length}</div>
           <span class="diff pill d${ch.difficulty}">${DIFF[ch.difficulty]} · ${XP[ch.difficulty]} XP</span></div>
         <h2>${esc(ch.title)}${solved && !review ? `<span class="ok">${I("circle-check", "lg")}</span>` : ""}</h2>
         ${reviewBanner}${dailyBanner}
         <div class="prompt">${ch.prompt}</div>
-        <div class="note-line">${I(ch.ordered ? "list-ordered" : "info")}${ch.ordered ? "Row order matters for this one." : "Row order and column names don't matter. Column order does."}</div>
+        <div class="note-line">${ch.plan ? `${I("gauge")}Graded by the query plan: after your statements run, SQLite is asked how it would run the query above.` : `${I(ch.ordered ? "list-ordered" : "info")}${ch.ordered ? "Row order matters for this one." : "Row order and column names don't matter. Column order does."}`}</div>
         ${ch.check ? `<div class="info">This challenge changes data. Your statements run on a fresh copy of the database. Afterwards this check query shows what's in the table:<pre class="sql norun">${esc(ch.check)}</pre></div>` : ""}
       </div>
       <div class="card">
@@ -527,10 +583,10 @@
         <div class="actions">
           <button class="primary" id="runBtn">${I("play")}Run &amp; check</button>
           <button id="xBtn" title="Show the rows after each step: FROM, WHERE, GROUP BY, SELECT…">${I("layers")}Explain</button>
-          ${review || speed ? "" : `<button id="histBtn" title="Your earlier attempts at this challenge">${I("history")}History</button>`}
+          ${review || timed ? "" : `<button id="histBtn" title="Your earlier attempts at this challenge">${I("history")}History</button>`}
           <span class="kbd"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
           <span class="spacer"></span>
-          <span class="help-btns">
+          <span class="help-btns${iv ? " hidden" : ""}">
             <button class="ghost" id="expBtn" title="See the result a correct answer returns (free)">${I("table-2")}Expected</button>
             <button class="ghost" id="hintBtn" title="${speed ? `Adds ${Game.fmtTime(R.hintPenalty)} to your time` : review ? "Brings this review back tomorrow" : "Halves the XP for this challenge"}">${I("lightbulb")}Hint${hints.length > 1 ? "s" : ""}</button>
             <button class="ghost" id="giveBtn" title="${speed ? `Skip this one: adds ${Game.fmtTime(R.skipPenalty)} to your time` : review ? "Brings this review back tomorrow" : "0 XP for this challenge"}">${I(speed ? "arrow-right" : "flag")}${speed ? "Skip" : "Solution"}</button>
@@ -540,18 +596,19 @@
       </div>
       <div id="solArea"></div>
       <div class="pager">
-        ${speed ? `<button id="quitRun">${I("x")}Quit run</button>` : plainReview || daily ? `<button id="exitReview">${I("book-open")}Open normally</button>` : `<button id="prevBtn" ${idx === 0 ? "disabled" : ""}>${I("chevron-left")}Previous</button>`}
-        <button id="nextBtn"${speed ? " disabled" : ""}>${speed ? `${run0.i + 1 >= run0.ids.length ? "See results" : "Next challenge"}${I("chevron-right")}` : daily ? `${I("timer")}Back to Arcade` : plainReview ? `Next practice${I("chevron-right")}` : idx === w.challenges.length - 1 ? `${I("map")}Back to map` : `Next${I("chevron-right")}`}</button></div>
+        ${timed ? `<button id="quitRun">${I("x")}Quit ${iv ? "interview" : "run"}</button>` : plainReview || daily ? `<button id="exitReview">${I("book-open")}Open normally</button>` : `<button id="prevBtn" ${idx === 0 ? "disabled" : ""}>${I("chevron-left")}Previous</button>`}
+        <button id="nextBtn"${speed ? " disabled" : ""}>${iv ? `${I("check")}Finish &amp; score` : speed ? `${run0.i + 1 >= run0.ids.length ? "See results" : "Next challenge"}${I("chevron-right")}` : daily ? `${I("timer")}Back to Arcade` : plainReview ? `Next practice${I("chevron-right")}` : idx === w.challenges.length - 1 ? `${I("map")}Back to map` : `Next${I("chevron-right")}`}</button></div>
     </section></div>`;
-    if (!speed) wireSidebar();
-    enhanceCode(view);
+    if (!timed) wireSidebar();
+    activeDs = dsOf(ch);
+    enhanceCode(view, activeDs);
     const ed = $("#ed");
-    const edr = Editor.attach(ed, EDITOR);
+    const edr = Editor.attach(ed, editorFor(activeDs));
     // A review starts from a blank editor: the point is to recall the query, not to re-run the old one.
-    ed.value = review || speed ? ch.starter ?? "" : state.drafts[ch.id] ?? ch.starter ?? "";
+    ed.value = iv ? ivRun.drafts[ch.id] ?? ch.starter ?? "" : review || speed ? ch.starter ?? "" : state.drafts[ch.id] ?? ch.starter ?? "";
     edr.refresh();
     let saveT;
-    wireEditor(ed, run, review || speed ? null : () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
+    wireEditor(ed, run, iv ? () => { ivRun.drafts[ch.id] = ed.value; save(); } : review || speed ? null : () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
     $("#runBtn").onclick = run;
     $("#xBtn").onclick = explain;
     if (matchMedia("(pointer: fine)").matches) ed.focus();
@@ -560,7 +617,7 @@
     const showHints = () => {
       $("#hintArea").innerHTML = hints.slice(0, hintShown).map((h, i) => `<div class="hintbox">${I("lightbulb")}<div><b>Hint ${i + 1}.</b> ${h}</div></div>`).join("");
     };
-    if (state.hints[ch.id] && !review && !speed) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
+    if (state.hints[ch.id] && !review && !timed) { hintShown = state.hints[ch.id] === true ? 1 : state.hints[ch.id]; showHints(); }
     $("#hintBtn").onclick = () => {
       if (!hints.length) return toast("No hint for this one. You've got this.", "lightbulb");
       const before = hintShown;
@@ -588,13 +645,19 @@
       $("#diffArea").innerHTML = "";
       if (box.dataset.exp) { box.innerHTML = ""; delete box.dataset.exp; return; }
       box.dataset.exp = 1;
-      box.innerHTML = `<div class="result-meta">Expected output: what a correct answer returns</div>${tableHTML(expectedFor(ch), 100)}`;
+      box.innerHTML = ch.plan ? `<div class="result-meta">What the plan should look like</div>${planGoalsHTML(ch)}` : `<div class="result-meta">Expected output: what a correct answer returns</div>${tableHTML(expectedFor(ch), 100)}`;
     };
-    if (speed) $("#quitRun").onclick = () => { if (confirm("Quit this speed run? Your time is lost.")) { state.speed.run = null; save(); go("#/arcade"); } };
+    if (timed) $("#quitRun").onclick = () => { if (confirm(iv ? "Quit this mock interview? It won't be scored." : "Quit this speed run? Your time is lost.")) { state[iv ? "interview" : "speed"].run = null; save(); go("#/arcade"); } };
+    if (iv) view.querySelectorAll(".iv-tab").forEach((b) => (b.onclick = () => { ivRun.i = +b.dataset.k; save(); route(); }));
     else if ($("#exitReview")) $("#exitReview").onclick = () => (location.hash = `#/w/${w.id}/c/${ch.id}`);
     else $("#prevBtn").onclick = () => (location.hash = `#/w/${w.id}/c/${w.challenges[idx - 1].id}`);
     if (stepDone0) $("#nextBtn").disabled = false;
     $("#nextBtn").onclick = () => {
+      if (iv) {
+        const left = ivRun.ids.filter((id) => !(ivRun.results[id] && ivRun.results[id].solved)).length;
+        if (left && !confirm(`${left} problem${left === 1 ? " is" : "s are"} still unsolved. Finish and score now?`)) return;
+        return finishInterview("done");
+      }
       if (speed) return speedNext();
       if (daily) return go("#/arcade");
       if (review) return practice();
@@ -634,12 +697,21 @@
     }
     // ---- speed run clock and skipping
     function tick() {
+      if (iv) {
+        const c = $("#ivClock");
+        if (!c) return clearInterval(clock);
+        const left = ivRun.deadline - Date.now();
+        if (left <= 0) { clearInterval(clock); return finishInterview("time"); }
+        c.textContent = Game.fmtTime(left);
+        c.parentNode.classList.toggle("low", left < 5 * 60000);
+        return;
+      }
       const c = $("#speedClock");
       if (!c) return clearInterval(clock);
       c.textContent = Game.fmtTime(speedElapsed(run0));
       $("#speedPen").textContent = run0.penalty ? `+${Game.fmtTime(run0.penalty)} penalty` : "";
     }
-    if (speed) { tick(); clock = setInterval(tick, 250); }
+    if (timed) { tick(); clock = setInterval(tick, 250); }
     function skip() {
       if (stepDone) return;
       stepDone = true;
@@ -654,7 +726,7 @@
       if (area.innerHTML) { area.innerHTML = ""; return; }
       const sql = ed.value.trim();
       if (!sql) return toast("Type a SELECT query first", "keyboard");
-      const db = freshDb();
+      const db = freshDb(dsOf(ch));
       try {
         if (ch.setup) db.exec(ch.setup);
         area.innerHTML = explainHTML(sql, db);
@@ -679,16 +751,25 @@
         box.innerHTML = fb("err", "triangle-alert", "SQL error" + where(edr.markError(e.message)) + ": " + esc(e.message));
         out.innerHTML = "";
         logMistake(ch.id, Game.classify(e.message));
+        if (iv) ivRecord(ch.id, false);
+        sfx("bad");
         record(sql, "error");
         return;
       }
       const ms = (performance.now() - t0).toFixed(0);
-      out.innerHTML = `<div class="result-meta">${ch.check ? "Table state after your statements" : "Your result"}</div>` + tableHTML(r.result) + `<div class="kbd" style="margin-top:6px">${ms} ms</div>`;
+      out.innerHTML = (ch.plan ? planHTML(r) : `<div class="result-meta">${ch.check ? "Table state after your statements" : "Your result"}</div>` + tableHTML(r.result)) + `<div class="kbd" style="margin-top:6px">${ms} ms</div>`;
       const cmp = Checker.compare(expectedFor(ch), r.result, ch.ordered);
       if (!cmp.ok) {
         misses++;
         record(sql, "wrong");
-        logMistake(ch.id, { key: cmp.code || "values" });
+        logMistake(ch.id, { key: ch.plan ? "plan" : cmp.code || "values" });
+        sfx("bad");
+        if (iv) {
+          ivRecord(ch.id, false);
+          box.innerHTML = fb("bad", "circle-x", "<b>Not quite.</b> Your result doesn't match what the question asks for. Re-read it and try again.");
+          return;
+        }
+        if (ch.plan) { box.innerHTML = fb("bad", "circle-x", `<b>Not quite.</b> ${esc(planMiss(expectedFor(ch), r.result))}`); return; }
         box.innerHTML = fb("bad", "circle-x", `<b>Not quite.</b> ${esc(cmp.reason)}`);
         diffArea.innerHTML = diffHTML(expectedFor(ch), r.result, ch.ordered);
         return;
@@ -728,6 +809,8 @@
           ${left ? `${left} more due for review.` : "No more reviews due."}`;
         toast(`Next review in ${days(inDays)}`, "rotate-ccw");
       }
+      sfx("ok");
+      if (iv) { ivRecord(ch.id, true); msg = "<b>Correct.</b> Locked in. Switch to another problem, or finish when you're done."; }
       noteFeatures(sql);
       if (first && !priorAttempts && !helped && !state.hints[ch.id] && !state.revealed[ch.id]) state.stats.firstTry++;
       if (daily) {
@@ -749,22 +832,38 @@
       }
       checkAchievements(achDelay);
       box.innerHTML = fb("ok", "circle-check", msg);
-      if (!speed) showSolutions(ch);
+      if (!timed) showSolutions(ch);
     }
+  }
+
+  // The PostgreSQL version of solution i, from app/pg.js (every entry was run on real PostgreSQL and matched).
+  function pgBlock(ch, i) {
+    const pg = (window.PG_SOLUTIONS[ch.id] || [])[i];
+    if (!pg) return `<div class="pg-block none">${I("database")}<span>No PostgreSQL version for this one yet.</span></div>`;
+    return `<div class="pg-block"><div class="pg-head">${I("database")}PostgreSQL</div><pre class="sql norun">${esc(dedent(pg.sql))}</pre>` +
+      (pg.notes && pg.notes.length ? `<ul class="pg-notes">${pg.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : `<div class="note">Runs unchanged in PostgreSQL.</div>`) + `</div>`;
   }
 
   function showSolutions(ch) {
     const area = $("#solArea");
-    area.innerHTML = `<div class="card solutions"><h3>${I("book-open")}Solutions · ${ch.solutions.length} way${ch.solutions.length > 1 ? "s" : ""}</h3>
+    const pgOn = !!window.PG_SOLUTIONS && !ch.plan; // plan challenges are about SQLite's planner
+    area.innerHTML = `<div class="card solutions"><h3>${I("book-open")}Solutions · ${ch.solutions.length} way${ch.solutions.length > 1 ? "s" : ""}
+        ${pgOn ? `<label class="switch pg-switch" title="Show each solution as PostgreSQL SQL too"><input type="checkbox" id="pgOpt" ${state.settings.pg ? "checked" : ""}> PostgreSQL</label>` : ""}</h3>
       ${ch.solutions.map((s, i) => `<div class="solution"><b>Way ${i + 1}${s.label ? ": " + esc(s.label) : ""}</b>
-        <pre class="sql">${esc(dedent(s.sql))}</pre>${s.note ? `<div class="note">${s.note}</div>` : ""}</div>`).join("")}
+        <pre class="sql">${esc(dedent(s.sql))}</pre>${s.note ? `<div class="note">${s.note}</div>` : ""}${pgOn && state.settings.pg ? pgBlock(ch, i) : ""}</div>`).join("")}
       ${ch.explain ? `<div class="info">${ch.explain}</div>` : ""}</div>`;
-    enhanceCode(area);
+    enhanceCode(area, dsOf(ch));
+    if (pgOn) $("#pgOpt").onchange = (e) => { state.settings.pg = e.target.checked; save(); showSolutions(ch); };
   }
 
   function renderSandbox() {
     setActiveNav("sandbox");
-    view.innerHTML = `<div class="card"><div class="eyebrow">Free play</div><h2>Sandbox</h2>
+    const ds = DS[state.sandboxDs] ? state.sandboxDs : "shop";
+    activeDs = ds;
+    sandboxDb = sandboxFor(ds);
+    const sbKey = ds === "music" ? "sandboxMusic" : "sandbox";
+    const seg = Object.keys(DS).length > 1 ? `<div class="seg" id="sbDs">${Object.values(DS).map((d) => `<button data-ds="${d.key}" class="${d.key === ds ? "on" : ""}">${esc(d.name)}</button>`).join("")}</div>` : "";
+    view.innerHTML = `<div class="card"><div class="card-head"><div class="eyebrow">Free play</div>${seg}</div><h2>Sandbox</h2>
       <p style="color:var(--muted);margin-top:0">A private copy of the database. Changes (INSERT, UPDATE, CREATE…) last until you reset or reload the page.
       Open Schema to see every table.</p>
       <textarea class="editor" id="sbEd" spellcheck="false" autocapitalize="off" autocomplete="off" style="min-height:220px"></textarea>
@@ -772,12 +871,12 @@
       <span class="spacer"></span><button class="ghost" id="sbReset">${I("rotate-ccw")}Reset database</button></div>
       <div id="sbOut"></div><div id="sbX"></div></div>`;
     const ed = $("#sbEd");
-    const edr = Editor.attach(ed, EDITOR);
-    ed.value = state.sandbox || "-- Try anything here\nSELECT name, price\nFROM products\nORDER BY price DESC\nLIMIT 10;";
+    const edr = Editor.attach(ed, editorFor(ds));
+    ed.value = state[sbKey] || (ds === "music" ? "-- Try anything here\nSELECT title, duration_sec\nFROM tracks\nORDER BY duration_sec DESC\nLIMIT 10;" : "-- Try anything here\nSELECT name, price\nFROM products\nORDER BY price DESC\nLIMIT 10;");
     edr.refresh();
     const run = () => {
       edr.clearError(); edr.refresh();
-      state.sandbox = ed.value; save();
+      state[sbKey] = ed.value; save();
       $("#sbX").innerHTML = "";
       const t0 = performance.now();
       try {
@@ -785,7 +884,7 @@
         $("#sbOut").innerHTML = tableHTML(r.result, 1000) + `<div class="kbd" style="margin-top:6px">${r.statements} statement${r.statements === 1 ? "" : "s"} · ${(performance.now() - t0).toFixed(0)} ms · ${sandboxDb.getRowsModified()} rows changed by the last statement</div>`;
       } catch (e) { $("#sbOut").innerHTML = fb("err", "triangle-alert", "SQL error" + where(edr.markError(e.message)) + ": " + esc(e.message)); }
     };
-    wireEditor(ed, run, () => { state.sandbox = ed.value; save(); });
+    wireEditor(ed, run, () => { state[sbKey] = ed.value; save(); });
     $("#sbRun").onclick = run;
     $("#sbExplain").onclick = () => {
       const area = $("#sbX");
@@ -794,7 +893,8 @@
       try { area.innerHTML = explainHTML(ed.value, sandboxDb, { lastOnly: true }); }
       catch (e) { area.innerHTML = fb("err", "triangle-alert", esc(e.message)); }
     };
-    $("#sbReset").onclick = () => { sandboxDb.close(); sandboxDb = freshDb(); toast("Database reset to the original data", "rotate-ccw"); };
+    if ($("#sbDs")) $("#sbDs").querySelectorAll("button").forEach((b) => (b.onclick = () => { state.sandboxDs = b.dataset.ds; save(); renderSandbox(); }));
+    $("#sbReset").onclick = () => { sandboxDb.close(); sandboxDb = sandboxDbs[ds] = freshDb(ds); toast("Database reset to the original data", "rotate-ccw"); };
     if (renderSandbox.pending) { ed.value = renderSandbox.pending; renderSandbox.pending = null; run(); }
     if (matchMedia("(pointer: fine)").matches) ed.focus();
   }
@@ -813,19 +913,22 @@
     coupons: "Discount codes. Some orders use codes that are not in this table.",
     web_events: "Website click-stream (Jul to Dec 2025): page_view, add_to_cart, checkout, purchase.",
   };
-  function renderSchema() {
-    const db = freshDb();
+  function renderSchema(ds = activeDs) {
+    const info = DS[ds].info();
+    $("#schemaTitle").textContent = DS[ds].name + " schema";
+    const db = freshDb(ds);
     const tables = db.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values.map((r) => r[0]);
-    const order = Object.keys(TABLE_INFO);
+    const order = Object.keys(info);
     const pos = (t) => (order.includes(t) ? order.indexOf(t) : 99);
     tables.sort((a, b) => pos(a) - pos(b));
-    let h = `<div class="schema-note">Open a table to see its columns. <span style="color:var(--accent)">${I("key-round")}</span> primary key · <span style="color:var(--info)">${I("link")}</span> foreign key (points to another table).</div>`;
+    let h = Object.keys(DS).length > 1 ? `<div class="seg wide" id="schemaDs">${Object.values(DS).map((d) => `<button data-ds="${d.key}" class="${d.key === ds ? "on" : ""}">${esc(d.name)}</button>`).join("")}</div>` : "";
+    h += `<div class="schema-note">Open a table to see its columns. <span style="color:var(--accent)">${I("key-round")}</span> primary key · <span style="color:var(--info)">${I("link")}</span> foreign key (points to another table).</div>`;
     for (const t of tables) {
       const cols = db.exec(`PRAGMA table_info("${t}")`)[0].values;
       const fks = (db.exec(`PRAGMA foreign_key_list("${t}")`)[0] || { values: [] }).values;
       const cnt = db.exec(`SELECT COUNT(*) FROM "${t}"`)[0].values[0][0];
       h += `<details class="tbl"><summary>${t}<small>${cnt.toLocaleString()} rows</small></summary>
-        <div class="schema-note" style="padding-top:0">${esc(TABLE_INFO[t] || "")}</div><ul>`;
+        <div class="schema-note" style="padding-top:0">${esc(info[t] || "")}</div><ul>`;
       for (const c of cols) {
         const fk = fks.find((f) => f[3] === c[1]);
         h += `<li>${c[5] ? `<span class="pk">${I("key-round")}</span>` : ""}${esc(c[1])} <span class="ty">${esc(c[2].toLowerCase())}${c[3] ? " not null" : ""}</span>${fk ? ` <span class="fk">${I("link")}${esc(fk[2])}.${esc(fk[4] || "id")}</span>` : ""}</li>`;
@@ -834,7 +937,9 @@
     }
     db.close();
     $("#schemaBody").innerHTML = h;
+    if ($("#schemaDs")) $("#schemaDs").querySelectorAll("button").forEach((b) => (b.onclick = () => renderSchema(b.dataset.ds)));
     $("#schemaBody").querySelectorAll(".peek").forEach((b) => (b.onclick = () => {
+      state.sandboxDs = ds; save();
       renderSandbox.pending = `SELECT *\nFROM ${b.dataset.t}\nLIMIT 20;`;
       toggleSchema(false);
       if (location.hash === "#/sandbox") renderSandbox(); else location.hash = "#/sandbox";
@@ -842,6 +947,7 @@
   }
   function toggleSchema(show) {
     const open = show ?? $("#schema").classList.contains("hidden");
+    if (open && $("#schema").classList.contains("hidden")) renderSchema(activeDs);
     $("#schema").classList.toggle("hidden", !open);
     $("#scrim").classList.toggle("hidden", !open);
     $("#schemaBtn").classList.toggle("active", open);
@@ -888,6 +994,9 @@
       speedRuns: state.stats.speedRuns,
       bestSpeed: state.speed.best,
       mistakes: mistakeTotal(),
+      interviews: state.stats.interviews || 0,
+      bestInterview: state.interview.best || 0,
+      plansSolved: ids.filter((id) => byId[id].plan).length,
     };
   }
   // delay: ms before the first toast; null = unlock quietly (used on page load for old progress)
@@ -896,7 +1005,7 @@
     for (const a of Game.ACHIEVEMENTS) if (!state.ach[a.id] && Game.achievementDone(a, ctx)) { state.ach[a.id] = Date.now(); fresh.push(a); }
     if (!fresh.length) return;
     save();
-    if (delay != null) fresh.forEach((a, k) => setTimeout(() => toast(`Achievement unlocked: <b>${esc(a.title)}</b>`, a.icon, 3200), delay + k * 3400));
+    if (delay != null) fresh.forEach((a, k) => setTimeout(() => { sfx("win"); toast(`Achievement unlocked: <b>${esc(a.title)}</b>`, a.icon, 3200); }, delay + k * 3400));
   }
 
   // -- daily challenge: one per day, picked once from the worlds you have unlocked
@@ -964,6 +1073,74 @@
     go("#/speed/result");
   }
 
+  // -- mock interview: 3 Hard or Boss challenges, one 45 minute clock, no hints, scored at the end
+  const IV = { count: 3, minutes: 45, points: { 3: 30, 4: 40 } };
+  const ivPool = () => allChallenges.filter((c) => isUnlocked(c.world) && c.difficulty >= 3);
+  function startInterview() {
+    const pool = Game.shuffle(ivPool(), Math.random);
+    if (pool.length < IV.count) return toast("Unlock a few more worlds first: an interview needs 3 Hard or Boss challenges.", "lock");
+    const ids = [], worlds = new Set();
+    for (const c of pool) if (ids.length < IV.count && !worlds.has(c.world.id)) { ids.push(c.id); worlds.add(c.world.id); } // different worlds first
+    for (const c of pool) if (ids.length < IV.count && !ids.includes(c.id)) ids.push(c.id);
+    const now = Date.now();
+    state.interview.run = { ids, i: 0, startedAt: now, deadline: now + IV.minutes * 60000, results: {}, drafts: {} };
+    save();
+    go("#/interview");
+  }
+  function ivRecord(id, ok) {
+    const run = state.interview.run, r = run.results[id] || (run.results[id] = { solved: false, wrong: 0, at: null });
+    if (ok && !r.solved) { r.solved = true; r.at = Date.now() - run.startedAt; }
+    else if (!ok && !r.solved) r.wrong++;
+    save();
+  }
+  function finishInterview(reason) {
+    const run = state.interview.run;
+    const items = run.ids.map((id) => {
+      const r = run.results[id] || { solved: false, wrong: 0, at: null }, possible = IV.points[byId[id].difficulty];
+      // each wrong try before the right answer costs 10% of the problem, down to half
+      return { id, solved: r.solved, wrong: r.wrong, at: r.at, possible, earned: r.solved ? Math.round(possible * Math.max(0.5, 1 - 0.1 * r.wrong)) : 0 };
+    });
+    const score = Math.round((100 * items.reduce((s, x) => s + x.earned, 0)) / items.reduce((s, x) => s + x.possible, 0));
+    state.interview.last = { at: Date.now(), score, verdict: Game.verdict(score), used: Math.min(Date.now(), run.deadline) - run.startedAt, timedOut: reason === "time", items };
+    state.interview.best = Math.max(state.interview.best || 0, score);
+    state.interview.log.unshift({ at: Date.now(), score });
+    state.interview.log.length = Math.min(state.interview.log.length, 8);
+    state.stats.interviews = (state.stats.interviews || 0) + 1;
+    state.interview.run = null;
+    save();
+    sfx("win");
+    checkAchievements(1200);
+    go("#/interview/result");
+  }
+
+  // -- settings: sound, compact layout, PostgreSQL versions of solutions
+  function applyDensity() {
+    const d = state.settings.compact ? "compact" : "comfortable";
+    document.documentElement.dataset.density = d;
+    localStorage.setItem("queryquest.density", d);
+  }
+  let audioCtx = null;
+  // Short synthesized tones (no sound files). Off unless the Sound setting is on.
+  function sfx(kind) {
+    if (!state.settings.sound) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const notes = { ok: [[660, 0], [880, 0.09]], bad: [[220, 0], [165, 0.1]], win: [[523, 0], [659, 0.1], [784, 0.2], [1046, 0.3]] }[kind];
+      for (const [f, t] of notes) {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain(), at = audioCtx.currentTime + t;
+        o.type = kind === "bad" ? "triangle" : "sine";
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.06, at + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(at);
+        o.stop(at + 0.18);
+      }
+    } catch (_) { /* sound is optional */ }
+  }
+
   const pageHead = (eyebrow, title, text) => `<div class="hero"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${text}</p></div></div>`;
   const chLink = (id) => `<a href="#/w/${byId[id].world.id}/c/${id}">${esc(byId[id].title)}</a>`;
 
@@ -972,8 +1149,8 @@
     const dc = dailyToday(), t = today(), done = state.daily.done[t], dd = dailyDays();
     let dots = "";
     for (let k = 13; k >= 0; k--) { const d = Game.addDays(t, -k); dots += `<span class="dot${dd.has(d) ? " on" : ""}${k === 0 ? " today" : ""}" title="${d}"></span>`; }
-    const run = state.speed.run, best = state.speed.best, log = state.speed.log;
-    view.innerHTML = pageHead("Arcade", "Daily challenge &amp; speed runs", "Short games on top of the course. Everything here uses challenges from the worlds you've unlocked.") + `<div class="arcade">
+    const run = state.speed.run, best = state.speed.best, log = state.speed.log, ivRun = state.interview.run;
+    view.innerHTML = pageHead("Arcade", "Daily challenge, speed runs &amp; mock interviews", "Short games on top of the course. Everything here uses challenges from the worlds you've unlocked.") + `<div class="arcade">
       <div class="card arcade-card">
         <div class="card-head"><div class="eyebrow">${I("calendar-days")}Daily challenge</div><span class="diff pill d${dc.difficulty}">${DIFF[dc.difficulty]}</span></div>
         <h2>${esc(dc.title)}</h2>
@@ -995,9 +1172,25 @@
         <div class="actions">${run
           ? `<button class="primary" id="speedGo">${I("timer")}Resume run (${run.i + 1}/${run.ids.length} · ${Game.fmtTime(speedElapsed(run))})</button><button class="ghost" id="speedQuit">${I("x")}Abandon</button>`
           : `<button class="primary" id="speedGo">${I("timer")}Start a speed run</button>`}</div>
-      </div></div>`;
+      </div>
+      <div class="card arcade-card">
+        <div class="card-head"><div class="eyebrow">${I("briefcase")}Mock interview</div>${state.interview.best ? `<span class="pill-stat">Best ${state.interview.best}/100</span>` : ""}</div>
+        <h2>${IV.count} hard problems, ${IV.minutes} minutes</h2>
+        <ul class="rules">
+          <li>${IV.count} random Hard or Boss challenges from your unlocked worlds, one problem from each world where possible.</li>
+          <li>No hints, no solutions and no expected output. Switch between problems freely while the clock runs.</li>
+          <li>Each problem is worth 30 (Hard) or 40 (Boss) points. A wrong try before the right answer costs 10% of that problem. You get a score out of 100 and a verdict.</li>
+        </ul>
+        ${state.interview.log.length ? `<div class="runs">${state.interview.log.slice(0, 4).map((x) => `<div><span>${ago(x.at)}</span><b>${x.score}/100</b><span>${esc(Game.verdict(x.score).label)}</span></div>`).join("")}</div>` : ""}
+        <div class="actions">${ivRun
+          ? `<button class="primary" id="ivGo">${I("briefcase")}Resume (${Game.fmtTime(Math.max(0, ivRun.deadline - Date.now()))} left)</button><button class="ghost" id="ivQuit">${I("x")}Abandon</button>`
+          : ivPool().length >= IV.count ? `<button class="primary" id="ivGo">${I("briefcase")}Start a mock interview</button>` : `<button class="primary" id="ivGo" disabled>${I("lock")}Locked</button><span class="muted">Needs ${IV.count} Hard or Boss challenges in unlocked worlds.</span>`}</div>
+      </div>
+    </div>`;
     $("#dailyGo").onclick = () => (location.hash = "#/daily");
     $("#speedGo").onclick = () => (run ? go("#/speed") : startSpeed());
+    $("#ivGo").onclick = () => (ivRun ? go("#/interview") : startInterview());
+    if (ivRun) $("#ivQuit").onclick = () => { if (confirm("Abandon this mock interview? It won't be scored.")) { state.interview.run = null; save(); renderArcade(); } };
     if (run) $("#speedQuit").onclick = () => { if (confirm("Abandon this speed run?")) { state.speed.run = null; save(); renderArcade(); } };
   }
 
@@ -1016,6 +1209,23 @@
       <p class="muted">Open a challenge above to read its solutions.</p>
       <div class="actions"><button class="primary" id="againBtn">${I("rotate-ccw")}Run again</button><button id="arcadeBtn">${I("timer")}Back to Arcade</button></div></div>`;
     $("#againBtn").onclick = startSpeed;
+    $("#arcadeBtn").onclick = () => (location.hash = "#/arcade");
+  }
+
+  function renderInterviewResult() {
+    setActiveNav("arcade");
+    const s = state.interview.last;
+    if (!s) return renderArcade();
+    const level = (id) => DIFF[byId[id].difficulty];
+    view.innerHTML = pageHead("Mock interview", esc(s.verdict.label), esc(s.verdict.text)) + `<div class="card">
+      <div class="stat-row big"><div><b>${s.score}</b><span>score out of 100</span></div><div><b>${s.items.filter((x) => x.solved).length}/${s.items.length}</b><span>solved</span></div>
+        <div><b>${Game.fmtTime(s.used)}</b><span>time used${s.timedOut ? " (time ran out)" : ""}</span></div><div><b>${state.interview.best}</b><span>best score</span></div></div>
+      <div class="table-wrap"><table class="result plain"><thead><tr><th>#</th><th>Problem</th><th>Level</th><th>Result</th><th>Wrong tries</th><th>Points</th></tr></thead><tbody>
+        ${s.items.map((x, i) => `<tr><td>${i + 1}</td><td>${chLink(x.id)}</td><td>${level(x.id)}</td><td>${x.solved ? `<span class="hs ok">${I("circle-check")}</span> solved at ${Game.fmtTime(x.at)}` : `<span class="hs wrong">${I("circle-x")}</span> not solved`}</td><td>${x.wrong}</td><td>${x.earned}/${x.possible}</td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="muted">Open a problem to read its solutions.</p>
+      <div class="actions"><button class="primary" id="againBtn">${I("rotate-ccw")}Try another interview</button><button id="arcadeBtn">${I("timer")}Back to Arcade</button></div></div>`;
+    $("#againBtn").onclick = startInterview;
     $("#arcadeBtn").onclick = () => (location.hash = "#/arcade");
   }
 
@@ -1071,6 +1281,14 @@
       return renderChallenge(c.world, c, "speed");
     }
     if (h === "#/speed/result") return renderSpeedResult();
+    if (h === "#/interview") {
+      const r = state.interview.run;
+      if (!r) return renderArcade();
+      if (Date.now() >= r.deadline) return finishInterview("time");
+      const c = byId[r.ids[r.i]];
+      return renderChallenge(c.world, c, "interview");
+    }
+    if (h === "#/interview/result") return renderInterviewResult();
     if ((m = h.match(/^#\/w\/(\d+)(?:\/(lesson|c\/([^/]+)(\/review)?))?$/))) {
       const w = WORLDS.find((x) => x.id == m[1]);
       if (w && isUnlocked(w)) {
@@ -1090,6 +1308,7 @@
   addEventListener("keydown", (e) => { if (e.key === "Escape") toggleSchema(false); });
   $("#practiceBtn").onclick = practice;
   addEventListener("hashchange", route);
+  applyDensity();
   renderSchema();
   checkAchievements(null); // progress from before achievements existed unlocks quietly
   renderStats();

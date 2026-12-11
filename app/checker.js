@@ -31,6 +31,39 @@
 
   const rowKey = (row) => row.map(norm).join("␟");
 
+  // ---- Challenges that grade a query plan ("make this query use an index").
+  // ch.plan = { query (one SQL string, or a list), metrics? }. After the player's statements run,
+  // EXPLAIN QUERY PLAN is read for each query and boiled down to counts, compared like any other result.
+  const PLAN_METRICS = {
+    full_scans: (p) => p.filter((d) => /^SCAN (?!CONSTANT)/.test(d) && !/USING (COVERING )?INDEX/.test(d)).length, // whole table read
+    any_scans: (p) => p.filter((d) => /^SCAN (?!CONSTANT)/.test(d)).length,
+    index_uses: (p) => p.filter((d) => /USING (COVERING )?INDEX|USING INTEGER PRIMARY KEY/.test(d)).length,
+    covering: (p) => p.filter((d) => /COVERING INDEX/.test(d)).length,
+    temp_sorts: (p) => p.filter((d) => /USE TEMP B-TREE/.test(d)).length,
+  };
+  function planOf(db, query) {
+    const r = db.exec("EXPLAIN QUERY PLAN " + query);
+    return r.length ? r[0].values.map((v) => String(v[3])) : [];
+  }
+  function planSummary(plan, metrics) {
+    const ms = metrics || ["full_scans"];
+    return { columns: ms, values: [ms.map((m) => PLAN_METRICS[m](plan))] };
+  }
+
+  // Run a challenge's SQL on `db` (a fresh copy of its dataset) the way the game grades it.
+  // → { result, own?, statements, plan? }   result is what gets compared with the expected result.
+  function runChallenge(db, ch, sql) {
+    if (ch.setup) db.exec(ch.setup);
+    const r = runAll(db, sql);
+    if (ch.plan) {
+      const plans = [].concat(ch.plan.query).map((query) => ({ query, lines: planOf(db, query) }));
+      const plan = plans.flatMap((p) => p.lines);
+      return { result: planSummary(plan, ch.plan.metrics), own: r.result, statements: r.statements, plan, plans };
+    }
+    if (ch.check) return { result: runAll(db, ch.check).result, own: r.result, statements: r.statements };
+    return r;
+  }
+
   // expected/actual: {columns, values} or null
   function compare(expected, actual, ordered) {
     if (!actual) return { ok: false, code: "no-result", reason: "Your SQL did not return any table. Did you write a SELECT?" };
@@ -85,7 +118,7 @@
     return { missing, extra, firstMisplaced };
   }
 
-  const api = { runAll, compare, diff, norm };
+  const api = { runAll, compare, diff, norm, runChallenge, planOf, planSummary, PLAN_METRICS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Checker = api;
 })(this);

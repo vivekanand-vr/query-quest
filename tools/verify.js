@@ -15,6 +15,12 @@ ctx.window = ctx;
 vm.createContext(ctx);
 const load = (f) => vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx, { filename: f });
 load("app/data.js");
+const hasMusic = fs.existsSync(path.join(ROOT, "app/data-music.js"));
+if (hasMusic) load("app/data-music.js");
+const hasPg = fs.existsSync(path.join(ROOT, "app/pg.js"));
+if (hasPg) load("app/pg.js");
+// FNV-1a over the SQL text: the same hash tools/build_pg.js stores next to each PostgreSQL version
+const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, "0"); };
 load("app/worlds.js");
 const worldFiles = fs.readdirSync(path.join(ROOT, "app/worlds")).filter((f) => f.endsWith(".js")).sort();
 for (const f of worldFiles) load("app/worlds/" + f);
@@ -25,10 +31,17 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
 (async () => {
   const b64 = fs.readFileSync(path.join(ROOT, "app/vendor/sql-wasm-binary.js"), "utf8").match(/"([^"]+)"/)[1];
   const SQL = await initSqlJs({ wasmBinary: Buffer.from(b64, "base64") });
-  const base = new SQL.Database();
-  base.exec(ctx.SEED_SQL);
-  const bytes = base.export();
-  const fresh = () => new SQL.Database(bytes);
+  // one pristine copy per dataset (ShopVerse, and StreamBeat when it exists); each check works on a fresh copy
+  const seeds = { shop: ctx.SEED_SQL, music: ctx.SEED_SQL_MUSIC };
+  const bytesOf = {};
+  for (const [name, seed] of Object.entries(seeds)) {
+    if (!seed) continue;
+    const b = new SQL.Database();
+    b.exec(seed);
+    bytesOf[name] = b.export();
+    b.close();
+  }
+  const fresh = (ds) => new SQL.Database(bytesOf[ds || "shop"]);
 
   let errors = 0, warnings = 0, total = 0, explained = 0, explainable = 0;
   const err = (where, msg) => { errors++; console.log(`  ✗ ${where}: ${msg}`); };
@@ -36,13 +49,10 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
   const ids = new Set();
 
   function exec(ch, sql, reverse) {
-    const db = fresh();
+    const db = fresh(ch.world.dataset);
     try {
       if (reverse) db.exec("PRAGMA reverse_unordered_selects = ON");
-      if (ch.setup) db.exec(ch.setup);
-      const r = Checker.runAll(db, sql);
-      if (ch.check) return Checker.runAll(db, ch.check).result;
-      return r.result;
+      return Checker.runChallenge(db, ch, sql).result;
     } finally { db.close(); }
   }
 
@@ -57,13 +67,15 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
     while ((m = re.exec(w.lesson || ""))) {
       n++;
       if (/norun/.test(m[1])) continue;
-      const db = fresh();
+      const db = fresh(w.dataset);
       try { Checker.runAll(db, unescape(m[2])); }
       catch (e) { err(`lesson example #${n}`, e.message + "\n      " + unescape(m[2]).trim().split("\n")[0]); }
       finally { db.close(); }
     }
 
+    if (w.dataset && !bytesOf[w.dataset]) err(`world ${w.id}`, `unknown dataset "${w.dataset}"`);
     for (const ch of w.challenges) {
+      ch.world = w;
       total++;
       const where = ch.id;
       if (ids.has(ch.id)) err(where, "duplicate id");
@@ -76,7 +88,8 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
       catch (e) { err(where, "solution 1 fails: " + e.message); continue; }
       if (!expected) { err(where, "solution 1 returns no table"); continue; }
       if (!expected.values.length && !ch.allowEmpty) warn(where, "solution 1 returns 0 rows");
-      if (ch.ordered && !ch.check && !/order\s+by/i.test(ch.solutions[0].sql)) warn(where, "ordered=true but no ORDER BY");
+      if (ch.plan && !ch.plan.query) err(where, "plan challenge needs plan.query");
+      if (ch.ordered && !ch.check && !ch.plan && !/order\s+by/i.test(ch.solutions[0].sql)) warn(where, "ordered=true but no ORDER BY");
       // determinism: same answer when SQLite scans in reverse order
       try {
         const rev = exec(ch, ch.solutions[0].sql, true);
@@ -91,12 +104,18 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
           if (!c.ok) err(where, `solution ${i + 1} disagrees with solution 1: ${c.reason}`);
         } catch (e) { err(where, `solution ${i + 1} fails: ${e.message}`); }
       });
+      // PostgreSQL versions (app/pg.js) must belong to the current solutions; rebuild with tools/build_pg.js
+      if (hasPg && !ch.plan) {
+        const pg = ctx.PG_SOLUTIONS[ch.id];
+        if (!pg) warn(where, "no PostgreSQL versions in app/pg.js (run tools/build_pg.js)");
+        else ch.solutions.forEach((s, i) => { if (pg[i] && pg[i].h !== fnv(s.sql)) err(where, `PostgreSQL version of solution ${i + 1} is stale (run tools/build_pg.js)`); });
+      }
       // "Explain my query": every step runs, and the last step gives the solution's own result
       ch.solutions.forEach((s, i) => {
         const p = Explain.plan(s.sql);
         if (!p.ok) return;
         explainable++;
-        const db = fresh();
+        const db = fresh(w.dataset);
         try {
           if (ch.setup) db.exec(ch.setup);
           const own = Checker.runAll(db, s.sql).result;
@@ -205,8 +224,8 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
 
     const icons = fs.readFileSync(path.join(ROOT, "app/vendor/icons.js"), "utf8");
     const hasIcon = (n) => icons.includes(`"${n}":"<`);
-    const zero = { solved: 0, clean: 0, firstTry: 0, used: {}, joinTypes: 0, streakBest: 0, worldsDone: 0, worldCount: 13, bossesDone: 0, reviews: 0, dailyDone: 0, dailyBest: 0, speedRuns: 0, bestSpeed: null, mistakes: 0 };
-    const all = { solved: 999, clean: 999, firstTry: 999, used: { cte: 1, recursive: 1, window: 1, subquery: 1, dml: 1 }, joinTypes: 5, streakBest: 99, worldsDone: 13, worldCount: 13, bossesDone: 9, reviews: 99, dailyDone: 99, dailyBest: 99, speedRuns: 9, bestSpeed: 200000, mistakes: 99 };
+    const zero = { solved: 0, clean: 0, firstTry: 0, used: {}, joinTypes: 0, streakBest: 0, worldsDone: 0, worldCount: 13, bossesDone: 0, reviews: 0, dailyDone: 0, dailyBest: 0, speedRuns: 0, bestSpeed: null, mistakes: 0, interviews: 0, bestInterview: 0, plansSolved: 0 };
+    const all = { solved: 999, clean: 999, firstTry: 999, used: { cte: 1, recursive: 1, window: 1, subquery: 1, dml: 1 }, joinTypes: 5, streakBest: 99, worldsDone: 13, worldCount: 13, bossesDone: 9, reviews: 99, dailyDone: 99, dailyBest: 99, speedRuns: 9, bestSpeed: 200000, mistakes: 99, interviews: 9, bestInterview: 100, plansSolved: 9 };
     const seenIds = new Set();
     for (const a of Game.ACHIEVEMENTS) {
       if (seenIds.has(a.id)) err("game", `duplicate achievement ${a.id}`);
@@ -216,7 +235,8 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
       if (!Game.achievementDone(a, all)) err("game", `achievement ${a.id} can never unlock`);
     }
     for (const [k, v] of Object.entries(Game.MISTAKES)) if (!hasIcon(v.icon)) err("game", `mistake ${k} uses missing icon "${v.icon}"`);
-    for (const n of ["timer", "calendar-days", "history", "trophy"]) if (!hasIcon(n)) err("game", `icon ${n} missing`);
+    if (Game.verdict(100).label !== "Strong hire" || Game.verdict(70).label !== "Hire" || Game.verdict(40).label !== "Borderline" || Game.verdict(0).label !== "Not yet") err("game", "interview verdict bands");
+    for (const n of ["timer", "calendar-days", "history", "trophy", "music", "gauge", "briefcase"]) if (!hasIcon(n)) err("game", `icon ${n} missing`);
     db.close();
   }
   console.log(`\nExplain: ${explained} of ${explainable} SELECT solutions split into steps that reproduce their result`);
