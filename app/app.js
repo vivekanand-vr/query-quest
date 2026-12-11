@@ -321,6 +321,41 @@
     return h + "</div>";
   }
 
+  // A themed replacement for window.confirm(): resolves true (confirm) or false (cancel, Esc, click outside).
+  // opts: { title, text (plain text), ok, cancel, danger }
+  function askConfirm(opts) {
+    return new Promise((resolve) => {
+      const opener = document.activeElement;
+      const scrim = document.createElement("div");
+      scrim.className = "modal-scrim";
+      scrim.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="mTitle" aria-describedby="mText">
+        <div class="modal-head">${I(opts.danger ? "triangle-alert" : "info", "lg")}<h3 id="mTitle">${esc(opts.title)}</h3></div>
+        <p id="mText">${esc(opts.text || "")}</p>
+        <div class="modal-actions"><button class="ghost" data-act="no">${esc(opts.cancel || "Cancel")}</button>
+          <button class="${opts.danger ? "danger" : "primary"}" data-act="yes">${esc(opts.ok || "OK")}</button></div></div>`;
+      document.body.appendChild(scrim);
+      const yes = $('[data-act="yes"]', scrim), no = $('[data-act="no"]', scrim);
+      const done = (v) => {
+        removeEventListener("keydown", onKey, true);
+        scrim.remove();
+        if (opener && opener.focus) opener.focus();
+        resolve(v);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+        else if (e.key === "Tab") { // keep focus inside the dialog
+          e.preventDefault();
+          (document.activeElement === yes ? no : yes).focus();
+        }
+      };
+      addEventListener("keydown", onKey, true);
+      yes.onclick = () => done(true);
+      no.onclick = () => done(false);
+      scrim.addEventListener("mousedown", (e) => { if (e.target === scrim) done(false); });
+      (opts.danger ? no : yes).focus(); // a destructive action is never the default
+    });
+  }
+
   function toast(msg, iconName = "sparkles", ms = 2600) {
     const t = $("#toast");
     t.innerHTML = I(iconName) + `<span>${msg}</span>`;
@@ -486,8 +521,8 @@
     $("#optSound").onchange = (e) => { state.settings.sound = e.target.checked; save(); sfx("ok"); };
     $("#optCompact").onchange = (e) => { state.settings.compact = e.target.checked; save(); applyDensity(); };
     if ($("#optPg")) $("#optPg").onchange = (e) => { state.settings.pg = e.target.checked; save(); };
-    $("#resetBtn").onclick = () => {
-      if (confirm("Erase all progress, XP and saved drafts?")) { localStorage.removeItem(STORE); location.reload(); }
+    $("#resetBtn").onclick = async () => {
+      if (await askConfirm({ title: "Erase all progress?", text: "This removes your XP, solved challenges, achievements, history and saved drafts from this browser, and it can't be undone. Use Export progress first if you want a backup.", ok: "Erase everything", cancel: "Keep my progress", danger: true })) { localStorage.removeItem(STORE); location.reload(); }
     };
     $("#exportBtn").onclick = () => {
       const a = document.createElement("a");
@@ -627,9 +662,9 @@
       if (!state.solved[ch.id]) { state.hints[ch.id] = hintShown; save(); }
       showHints();
     };
-    $("#giveBtn").onclick = () => {
+    $("#giveBtn").onclick = async () => {
       if (speed) return skip();
-      if (!state.solved[ch.id] && !state.revealed[ch.id] && !confirm("Show the solution? You'll get 0 XP for this challenge (you can still solve it to mark it done).")) return;
+      if (!state.solved[ch.id] && !state.revealed[ch.id] && !(await askConfirm({ title: "Show the solution?", text: "You'll get 0 XP for this challenge. You can still solve it afterwards to mark it as done.", ok: "Show solution", cancel: "Keep trying" }))) return;
       if (!state.solved[ch.id]) { state.revealed[ch.id] = true; save(); }
       if (review && !reviewed) {
         helped = reviewed = true;
@@ -647,15 +682,15 @@
       box.dataset.exp = 1;
       box.innerHTML = ch.plan ? `<div class="result-meta">What the plan should look like</div>${planGoalsHTML(ch)}` : `<div class="result-meta">Expected output: what a correct answer returns</div>${tableHTML(expectedFor(ch), 100)}`;
     };
-    if (timed) $("#quitRun").onclick = () => { if (confirm(iv ? "Quit this mock interview? It won't be scored." : "Quit this speed run? Your time is lost.")) { state[iv ? "interview" : "speed"].run = null; save(); go("#/arcade"); } };
+    if (timed) $("#quitRun").onclick = async () => { if (await askConfirm({ title: iv ? "Quit this mock interview?" : "Quit this speed run?", text: iv ? "It won't be scored." : "Your time is lost.", ok: "Quit", cancel: "Keep going", danger: true })) { state[iv ? "interview" : "speed"].run = null; save(); go("#/arcade"); } };
     if (iv) view.querySelectorAll(".iv-tab").forEach((b) => (b.onclick = () => { ivRun.i = +b.dataset.k; save(); route(); }));
     else if ($("#exitReview")) $("#exitReview").onclick = () => (location.hash = `#/w/${w.id}/c/${ch.id}`);
     else $("#prevBtn").onclick = () => (location.hash = `#/w/${w.id}/c/${w.challenges[idx - 1].id}`);
     if (stepDone0) $("#nextBtn").disabled = false;
-    $("#nextBtn").onclick = () => {
+    $("#nextBtn").onclick = async () => {
       if (iv) {
         const left = ivRun.ids.filter((id) => !(ivRun.results[id] && ivRun.results[id].solved)).length;
-        if (left && !confirm(`${left} problem${left === 1 ? " is" : "s are"} still unsolved. Finish and score now?`)) return;
+        if (left && !(await askConfirm({ title: "Finish and score now?", text: `${left} problem${left === 1 ? " is" : "s are"} still unsolved. They will score 0.`, ok: "Finish & score", cancel: "Keep working" }))) return;
         return finishInterview("done");
       }
       if (speed) return speedNext();
@@ -1190,8 +1225,8 @@
     $("#dailyGo").onclick = () => (location.hash = "#/daily");
     $("#speedGo").onclick = () => (run ? go("#/speed") : startSpeed());
     $("#ivGo").onclick = () => (ivRun ? go("#/interview") : startInterview());
-    if (ivRun) $("#ivQuit").onclick = () => { if (confirm("Abandon this mock interview? It won't be scored.")) { state.interview.run = null; save(); renderArcade(); } };
-    if (run) $("#speedQuit").onclick = () => { if (confirm("Abandon this speed run?")) { state.speed.run = null; save(); renderArcade(); } };
+    if (ivRun) $("#ivQuit").onclick = async () => { if (await askConfirm({ title: "Abandon this mock interview?", text: "It won't be scored.", ok: "Abandon", cancel: "Keep it", danger: true })) { state.interview.run = null; save(); renderArcade(); } };
+    if (run) $("#speedQuit").onclick = async () => { if (await askConfirm({ title: "Abandon this speed run?", text: "Your time so far is lost.", ok: "Abandon", cancel: "Keep it", danger: true })) { state.speed.run = null; save(); renderArcade(); } };
   }
 
   function renderSpeedResult() {
@@ -1261,7 +1296,7 @@
         `<div class="recent"><span class="hs ${["syntax", "incomplete", "no-column", "no-table", "no-function", "ambiguous", "misuse", "constraint", "other"].includes(x.key) ? "error" : "wrong"}">${I(Game.MISTAKES[x.key].icon)}</span><span>${chLink(x.id)}</span><span class="muted">${esc(Game.MISTAKES[x.key].title)}${x.detail ? `: <code>${esc(x.detail.length > 30 ? x.detail.slice(0, 30) + "…" : x.detail)}</code>` : ""}</span><span class="when">${since(x.at)}</span></div>`).join("") + `</div>`;
     }
     view.innerHTML = h;
-    if (total) $("#clearJournal").onclick = () => { if (confirm("Clear the mistake journal?")) { state.mistakes = { counts: {}, recent: [] }; save(); renderProgress(); } };
+    if (total) $("#clearJournal").onclick = async () => { if (await askConfirm({ title: "Clear the mistake journal?", text: "The counts and the latest mistakes are erased. Achievements stay unlocked.", ok: "Clear journal", cancel: "Keep it", danger: true })) { state.mistakes = { counts: {}, recent: [] }; save(); renderProgress(); } };
   }
 
   // ----------------------------------------------------------------- router

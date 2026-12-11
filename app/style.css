@@ -611,3 +611,17 @@ table.result.plain .hs { display: inline-flex; vertical-align: -3px; margin-righ
 [data-density="compact"] .feedback, [data-density="compact"] .hintbox { margin-top: 8px; padding: 7px 12px; }
 [data-density="compact"] .topbar { height: 48px; }
 [data-density="compact"] .sidebar { top: 64px; }
+
+/* confirmation modal (replaces window.confirm) */
+.modal-scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .5); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); animation: fade .15s ease-out; }
+.modal { width: min(440px, 100%); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px 22px; animation: rise .18s ease-out; }
+.modal-head { display: flex; align-items: center; gap: 10px; }
+.modal-head svg { color: var(--accent); flex: none; }
+.modal h3 { margin: 0; font-size: 1.05rem; }
+.modal p { margin: 10px 0 0; color: var(--muted); font-size: .92rem; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+button.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 85%, #000); border-color: transparent; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { transform: translateY(8px); opacity: 0; } }
+@media (max-width: 480px) { .modal-actions button { flex: 1; justify-content: center; } }
