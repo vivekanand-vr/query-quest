@@ -7,6 +7,7 @@ const ROOT = path.resolve(__dirname, "..");
 const initSqlJs = require(path.join(ROOT, "app/vendor/sql-wasm.js"));
 const Checker = require(path.join(ROOT, "app/checker.js"));
 const Explain = require(path.join(ROOT, "app/explain.js"));
+const Editor = require(path.join(ROOT, "app/editor.js"));
 
 const ctx = { window: {}, globalThis: {} };
 ctx.window = ctx;
@@ -116,6 +117,44 @@ const unescape = (s) => s.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(
         } catch (e) { /* a failing trap is fine */ }
       });
     }
+  }
+  // Editor: error positions come from SQLite's real messages; autocomplete uses the real schema.
+  if (!only.length) {
+    const db = fresh();
+    const probe = (q) => { try { for (const s of db.iterateStatements(q)) s.free(); return null; } catch (e) { return e.message; } };
+    const errCases = [
+      ["SELECT * FORM products", "FORM"],
+      ["SELECT name FROM products WHERE price > 10 ORDER price", "price", true],
+      ["SELECT nam FROM products", "nam"],
+      ["SELECT * FROM prodcts", "prodcts"],
+      ["SELECT p.nme FROM products p", "p.nme"],
+      ["SELECT 1;\nSELECT * FORM products", "FORM"],
+      ["SELECT name,\n  price\nFROM products\nWHERE", "E", true],
+    ];
+    for (const [sql, token, last] of errCases) {
+      const msg = probe(sql);
+      if (!msg) { err("editor", `expected "${sql}" to fail`); continue; }
+      const loc = Editor.locateError(sql, msg, probe);
+      const want = last ? sql.lastIndexOf(token) : sql.indexOf(token);
+      if (!loc || loc.start !== want || sql.slice(loc.start, loc.end) !== token) err("editor", `error "${msg}" in ${JSON.stringify(sql)} located at ${loc ? loc.start : "nothing"}, wanted ${want}`);
+    }
+    if (Editor.locateError("SELECT 1", "some other message")) err("editor", "unknown error messages should not be located");
+
+    const schema = {};
+    for (const [t] of db.exec("SELECT name FROM sqlite_master WHERE type='table'")[0].values)
+      schema[t] = db.exec(`PRAGMA table_info("${t}")`)[0].values.map((c) => c[1]);
+    const o = { schema, keywords: ["select", "from", "where", "order", "group", "having"], functions: ["count", "round"], kwSet: new Set(["select", "from", "where", "order", "group", "having", "on", "join"]) };
+    const top = (sql, pos, manual) => { const r = Editor.complete(sql, pos ?? sql.length, o, manual); return r && r.items.map((i) => i.label); };
+    const expect = (name, got, test) => { if (!got || !test(got)) err("editor", `autocomplete ${name}: got ${JSON.stringify(got)}`); };
+    expect("table after FROM", top("SELECT * FROM cust"), (g) => g[0] === "customers");
+    expect("keyword", top("SEL"), (g) => g[0] === "SELECT");
+    expect("function gets a paren", Editor.complete("SELECT coun", 11, o).items[0].paren, (g) => g === true);
+    expect("column through an alias", top("SELECT c.fir FROM customers c", 12), (g) => g[0] === "first_name");
+    expect("all columns after a dot", top("SELECT o. FROM orders o", 9), (g) => g.includes("order_id") && g.length === 8);
+    expect("column of a table in the query first", top("SELECT stat FROM orders", 11), (g) => g[0] === "status");
+    for (const [name, sql, pos] of [["inside a string", "SELECT 'cust", 12], ["inside a comment", "-- cust", 7], ["one letter", "SELECT c", 8], ["inside a word", "SELECT cust FROM customers", 9]])
+      if (Editor.complete(sql, pos, o, false)) err("editor", `autocomplete should stay quiet ${name}`);
+    db.close();
   }
   console.log(`\nExplain: ${explained} of ${explainable} SELECT solutions split into steps that reproduce their result`);
   console.log(`${total} challenges checked · ${errors} errors · ${warnings} warnings`);

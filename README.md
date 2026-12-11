@@ -44,7 +44,9 @@ Solve 60% of a world to unlock the next one. If you already know the basics, tic
 
 Use the sun / moon button in the top-right corner to switch between dark and light themes. The layout also works on phones and tablets.
 
-Shortcuts in the editor: **Ctrl+Enter** run · **Tab** indent · **Ctrl+/** comment/uncomment lines.
+The editor highlights your SQL as you type and suggests table names, column names, keywords and functions (type 2 letters, or `alias.` for that table's columns). Use **↑ ↓** to choose, **Tab** or **Enter** to accept, **Esc** to dismiss. When SQLite reports an error, the exact spot is underlined and the message gives the line and column. **History** (next to Explain) lists your last 15 attempts at a challenge, marked correct, wrong or error, and puts one back in the editor when you click it.
+
+Shortcuts in the editor: **Ctrl+Enter** run · **Ctrl+Space** suggestions · **Tab** indent (or accept a suggestion) · **Ctrl+/** comment/uncomment lines.
 
 ---
 
@@ -174,11 +176,6 @@ You'll learn standard SQL. When you move to another database, these are the thin
 ## 8. Planned features
 
 Ideas for future versions, in rough order of priority.
-
-### Better editor
-- Autocomplete for table names, column names and keywords (for example CodeMirror 6, bundled for offline use).
-- Syntax highlighting while you type, with errors pointed to the exact place in the query.
-- Query history for each challenge, so you can go back to an earlier attempt.
 
 ### More game
 - **Achievements:** "10 solved without hints", "First recursive CTE", "Used 3 JOIN types", "7-day streak".

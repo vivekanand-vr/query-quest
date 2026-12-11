@@ -34,11 +34,14 @@
 
   // ------------------------------------------------------------------ engine
   let SQL, baseBytes, sandboxDb;
+  const SCHEMA = {}; // table -> column names, for autocomplete
   try {
     const bin = Uint8Array.from(atob(window.SQL_WASM_B64), (c) => c.charCodeAt(0));
     SQL = await initSqlJs({ wasmBinary: bin });
     const base = new SQL.Database();
     base.exec(window.SEED_SQL);
+    for (const [t] of base.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")[0].values)
+      SCHEMA[t] = base.exec(`PRAGMA table_info("${t}")`)[0].values.map((c) => c[1]);
     baseBytes = base.export();
     base.close();
     sandboxDb = freshDb();
@@ -50,7 +53,7 @@
 
   // ------------------------------------------------------------------- state
   const state = Object.assign(
-    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", review: {} },
+    { solved: {}, revealed: {}, hints: {}, drafts: {}, days: [], unlockAll: false, sandbox: "", review: {}, history: {} },
     JSON.parse(localStorage.getItem(STORE) || "{}")
   );
   const save = () => localStorage.setItem(STORE, JSON.stringify(state));
@@ -301,14 +304,27 @@
     }
   }
 
-  // Editor behaviour: Tab indents, Ctrl+Enter runs, Ctrl+/ comments lines.
+  // Compiles (without running) a prefix of a query, to find where the parser stopped.
+  function probe(sql) {
+    try { for (const s of sandboxDb.iterateStatements(sql)) s.free(); return null; }
+    catch (e) { return e.message; }
+  }
+  const EDITOR = { highlight, schema: SCHEMA, keywords: [...KW], functions: [...FN], probe };
+  const where = (loc) => (loc ? ` (line ${loc.line}, column ${loc.col})` : "");
+  const since = (ms) => {
+    const m = Math.floor((Date.now() - ms) / 6e4);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : ago(ms);
+  };
+
+  // Editor behaviour: Tab indents, Ctrl+Enter runs, Ctrl+/ comments lines, plus the
+  // highlighting / autocomplete / error marks from editor.js.
   function wireEditor(ta, onRun, onChange) {
     ta.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); onRun(); }
       else if (e.key === "Tab") {
         e.preventDefault();
         ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end");
-        onChange && onChange();
+        ta.dispatchEvent(new Event("input"));
       } else if ((e.ctrlKey || e.metaKey) && e.key === "/") {
         e.preventDefault();
         const v = ta.value;
@@ -317,7 +333,7 @@
         const lines = v.slice(s, en).split("\n");
         const all = lines.every((l) => l.startsWith("-- "));
         ta.setRangeText(lines.map((l) => (all ? l.slice(3) : "-- " + l)).join("\n"), s, en, "select");
-        onChange && onChange();
+        ta.dispatchEvent(new Event("input"));
       }
     });
     if (onChange) ta.addEventListener("input", onChange);
@@ -496,6 +512,7 @@
         <div class="actions">
           <button class="primary" id="runBtn">${I("play")}Run &amp; check</button>
           <button id="xBtn" title="Show the rows after each step: FROM, WHERE, GROUP BY, SELECT…">${I("layers")}Explain</button>
+          ${review ? "" : `<button id="histBtn" title="Your earlier attempts at this challenge">${I("history")}History</button>`}
           <span class="kbd"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
           <span class="spacer"></span>
           <span class="help-btns">
@@ -504,7 +521,7 @@
             <button class="ghost" id="giveBtn" title="${review ? "Brings this review back tomorrow" : "0 XP for this challenge"}">${I("flag")}Solution</button>
           </span>
         </div>
-        <div id="hintArea"></div><div id="fb"></div><div id="diffArea"></div><div id="out"></div><div id="xArea"></div>
+        <div id="histArea"></div><div id="hintArea"></div><div id="fb"></div><div id="diffArea"></div><div id="out"></div><div id="xArea"></div>
       </div>
       <div id="solArea"></div>
       <div class="pager">
@@ -514,8 +531,10 @@
     wireSidebar();
     enhanceCode(view);
     const ed = $("#ed");
+    const edr = Editor.attach(ed, EDITOR);
     // A review starts from a blank editor: the point is to recall the query, not to re-run the old one.
     ed.value = review ? ch.starter ?? "" : state.drafts[ch.id] ?? ch.starter ?? "";
+    edr.refresh();
     let saveT;
     wireEditor(ed, run, review ? null : () => { clearTimeout(saveT); saveT = setTimeout(() => { state.drafts[ch.id] = ed.value; save(); }, 400); });
     $("#runBtn").onclick = run;
@@ -562,6 +581,37 @@
     };
     if (solved && !review) showSolutions(ch);
 
+    // ---- query history: the last 15 different attempts at this challenge
+    function record(sql, status) {
+      const list = state.history[ch.id] || (state.history[ch.id] = []);
+      if (list[0] && list[0].sql === sql) { list[0].status = status; list[0].at = Date.now(); }
+      else list.unshift({ sql, status, at: Date.now() });
+      list.length = Math.min(list.length, 15);
+      save();
+      if ($("#histArea").innerHTML) renderHist();
+    }
+    function renderHist() {
+      const list = state.history[ch.id] || [];
+      const first = (q) => { const l = q.split("\n").map((x) => x.trim()).filter(Boolean); return (l[0] || "") + (l.length > 1 ? " …" : ""); };
+      const icons = { ok: "circle-check", wrong: "circle-x", error: "triangle-alert" };
+      $("#histArea").innerHTML = `<div class="hist"><div class="hist-head"><b>${I("history")}Earlier attempts</b><button class="ghost icon-btn" id="histClose" aria-label="Close">${I("x")}</button></div>` +
+        (list.length ? list.map((h, i) => `<div class="hist-item" data-i="${i}" role="button" tabindex="0" title="Put this attempt back in the editor"><span class="hs ${h.status}">${I(icons[h.status])}</span><code>${esc(first(h.sql))}</code><span class="when">${since(h.at)}</span></div>`).join("")
+          : `<div class="hist-empty">No earlier attempts yet. Run a query and it shows up here.</div>`) + `</div>`;
+      $("#histClose").onclick = () => ($("#histArea").innerHTML = "");
+      $("#histArea").querySelectorAll(".hist-item").forEach((el) => {
+        const restore = () => {
+          ed.value = list[+el.dataset.i].sql;
+          edr.clearError(); edr.refresh();
+          state.drafts[ch.id] = ed.value; save();
+          $("#histArea").innerHTML = "";
+          ed.focus();
+        };
+        el.onclick = restore;
+        el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); restore(); } };
+      });
+    }
+    if (!review) $("#histBtn").onclick = () => { if ($("#histArea").innerHTML) $("#histArea").innerHTML = ""; else renderHist(); };
+
     function explain() {
       const area = $("#xArea");
       if (area.innerHTML) { area.innerHTML = ""; return; }
@@ -583,13 +633,15 @@
       diffArea.innerHTML = "";
       $("#xArea").innerHTML = "";
       if (!sql) return toast("Type some SQL first", "keyboard");
+      edr.clearError(); edr.refresh();
       if (!review) { state.drafts[ch.id] = ed.value; save(); }
       let r;
       const t0 = performance.now();
       try { r = execFor(ch, sql); }
       catch (e) {
-        box.innerHTML = fb("err", "triangle-alert", "SQL error: " + esc(e.message));
+        box.innerHTML = fb("err", "triangle-alert", "SQL error" + where(edr.markError(e.message)) + ": " + esc(e.message));
         out.innerHTML = "";
+        record(sql, "error");
         return;
       }
       const ms = (performance.now() - t0).toFixed(0);
@@ -597,10 +649,12 @@
       const cmp = Checker.compare(expectedFor(ch), r.result, ch.ordered);
       if (!cmp.ok) {
         misses++;
+        record(sql, "wrong");
         box.innerHTML = fb("bad", "circle-x", `<b>Not quite.</b> ${esc(cmp.reason)}`);
         diffArea.innerHTML = diffHTML(expectedFor(ch), r.result, ch.ordered);
         return;
       }
+      record(sql, "ok");
       const first = !state.solved[ch.id];
       const today = dayStr(new Date());
       if (first) {
@@ -657,15 +711,18 @@
       <span class="spacer"></span><button class="ghost" id="sbReset">${I("rotate-ccw")}Reset database</button></div>
       <div id="sbOut"></div><div id="sbX"></div></div>`;
     const ed = $("#sbEd");
+    const edr = Editor.attach(ed, EDITOR);
     ed.value = state.sandbox || "-- Try anything here\nSELECT name, price\nFROM products\nORDER BY price DESC\nLIMIT 10;";
+    edr.refresh();
     const run = () => {
+      edr.clearError(); edr.refresh();
       state.sandbox = ed.value; save();
       $("#sbX").innerHTML = "";
       const t0 = performance.now();
       try {
         const r = Checker.runAll(sandboxDb, ed.value);
         $("#sbOut").innerHTML = tableHTML(r.result, 1000) + `<div class="kbd" style="margin-top:6px">${r.statements} statement${r.statements === 1 ? "" : "s"} · ${(performance.now() - t0).toFixed(0)} ms · ${sandboxDb.getRowsModified()} rows changed by the last statement</div>`;
-      } catch (e) { $("#sbOut").innerHTML = fb("err", "triangle-alert", esc(e.message)); }
+      } catch (e) { $("#sbOut").innerHTML = fb("err", "triangle-alert", "SQL error" + where(edr.markError(e.message)) + ": " + esc(e.message)); }
     };
     wireEditor(ed, run, () => { state.sandbox = ed.value; save(); });
     $("#sbRun").onclick = run;

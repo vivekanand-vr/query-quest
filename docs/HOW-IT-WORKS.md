@@ -144,6 +144,13 @@ To add or change content, you only edit these files.
 4. You see **Correct**, or a specific reason such as "Expected 12 rows, you returned 15" or "Right rows, wrong order. Check your ORDER BY."
 5. On a wrong answer, `Checker.diff` matches the two results row by row (as a multiset, so duplicates count) and the page shows the rows **missing** from yours next to the rows that are **extra**. When both lists are the same length, the rows are lined up and the cells that differ are underlined, which makes rounding or a wrong column easy to spot. If the rows are right but the order isn't, it shows both orders from the first row that differs; if the column count is wrong, it shows the first rows of each.
 
+### The editor
+
+`app/editor.js` has two pure functions, tested by `tools/verify.js`, and a small piece of page code that connects them to the textarea.
+
+- **Autocomplete** (`complete`): it looks at the word before the caret and offers tables, columns, keywords and functions that start with it. The tables and columns come from the real database (`PRAGMA table_info`), so they always match. It reads `FROM` / `JOIN` / comma-join sources, so `c.` after `FROM customers c` lists the columns of `customers`, and columns of the tables in your query rank first. After `FROM` or `JOIN`, tables rank first. It stays quiet inside strings and comments, and in the middle of a word.
+- **Error place** (`locateError`): SQLite names the offending token (`near "FORM": syntax error`, `no such column: nam`) but gives no position. The editor finds that token in your text. When it appears more than once, it compiles longer and longer prefixes of your query (compiling, not running) and picks the occurrence where SQLite stops with the same message. `incomplete input` points at the last character. The span is underlined and the message gets "line N, column M".
+
 ### Explain my query
 
 `app/explain.js` splits one `SELECT` into the steps SQL logically runs it in, and builds a query for each one:
@@ -178,8 +185,10 @@ Any query that returns the right result passes, so you never have to match the o
 | **Streak** | Days in a row with at least one solve |
 | **Practice** | Spaced repetition with Leitner boxes. Every solved challenge sits in a box that says when it comes back: 1, 3, 7, 14, 30 or 60 days. A first solve starts in box 0 if you revealed the solution, 1 if you used a hint, 2 otherwise. In a review the editor starts empty and the solutions stay hidden; a clean solve moves the challenge up a box, a solve after wrong tries keeps its box, and a hint or the solution sends it back to box 0. Practice opens the most urgent review (lowest box, then most overdue); with nothing due it picks a random unsolved challenge, and with none of those, the review due soonest. The badge on Practice and the map show how many are due. Challenges solved before reviews existed are scheduled from their original solve date |
 | **Sandbox** | One long-lived database copy that keeps your changes until **Reset database** |
+| **Editor** | The query box is a plain `<textarea>` with a `<pre>` behind it that draws the same text with colours, so typing, selecting and copying stay native. The textarea grows with its text so the two always line up. `app/editor.js` adds the rest, described below |
+| **Query history** | The last 15 different queries you ran for each challenge, with a correct / wrong / error mark. Clicking one puts it back in the editor. Not shown in a review, where it would give the answer away |
 | **Schema panel** | Built by asking SQLite to describe its own tables, so it always matches the real data |
-| **Saving** | Progress, hints used, review schedule, unfinished queries and the theme are stored in the browser (`localStorage`, keys `queryquest.v1` and `queryquest.theme`). Export and Import save them to a file and load them back |
+| **Saving** | Progress, hints used, review schedule, query history, unfinished queries and the theme are stored in the browser (`localStorage`, keys `queryquest.v1` and `queryquest.theme`). Export and Import save them to a file and load them back |
 
 Browsers keep saved data separately for each page location. If you move or rename the folder, export your progress first and import it again afterwards.
 
@@ -213,6 +222,7 @@ It:
 5. runs every example in every lesson
 6. warns about challenges that return 0 rows, or say order matters but have no `ORDER BY`
 7. runs **Explain** on every `SELECT` solution and checks that every step runs and the last step gives the same result as the solution itself
+8. checks that the editor underlines the right token for seven kinds of real SQLite errors, and that autocomplete suggests the right things (and stays quiet inside strings, comments and words)
 
 It ends with a line such as `182 challenges checked · 0 errors · 0 warnings`.
 

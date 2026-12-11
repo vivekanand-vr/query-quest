@@ -412,3 +412,51 @@ table.result th.rn, table.result td.rn { color: var(--faint); width: 1%; text-al
   .actions #xBtn, .actions #sbExplain { padding: 10px; }
   .xnote { margin-left: 0; }
 }
+
+/* ---------------------------------------------------------------- better editor */
+/* The textarea sits on top of a <pre> that draws the highlighted copy of the same text. */
+.ed-wrap { position: relative; }
+.ed-hl {
+  position: absolute; inset: 0; margin: 0; overflow: hidden; pointer-events: none;
+  padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: var(--code-bg); color: var(--text);
+  font-size: .9rem; line-height: 1.6; tab-size: 2;
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+}
+.ed-mirror { visibility: hidden; z-index: -1; background: none; }
+textarea.editor.ed-on {
+  position: relative; resize: none; overflow: hidden; background: transparent;
+  color: transparent; caret-color: var(--text);
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+}
+.tok-err { background: var(--danger-soft); text-decoration: underline wavy var(--danger); text-decoration-skip-ink: none; text-underline-offset: 3px; }
+
+.ed-ac {
+  position: absolute; z-index: 6; min-width: 210px; max-width: min(380px, 100%);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow); padding: 4px; font-size: .8rem;
+}
+.ac-item { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+.ac-item:hover, .ac-item.sel { background: var(--accent-soft); }
+.ac-t { width: 26px; font-size: .62rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+.ac-t.tbl { color: var(--info); } .ac-t.col { color: var(--success); } .ac-t.kw { color: var(--tok-kw); } .ac-t.fn { color: var(--tok-fn); }
+.ac-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ac-h { color: var(--faint); font-size: .72rem; }
+
+/* query history */
+.hist { margin-top: 12px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.hist-head { display: flex; justify-content: space-between; align-items: center; padding: 0 4px 4px 8px; font-size: .78rem; color: var(--muted); }
+.hist-head b { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.hist-head .icon-btn { padding: 4px; }
+.hist-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.hist-item:hover, .hist-item:focus-visible { background: var(--surface-3); }
+.hist-item code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; padding: 0; font-size: .8rem; }
+.hist-item .when { font-size: .72rem; color: var(--faint); white-space: nowrap; }
+.hs { display: grid; place-items: center; }
+.hs.ok { color: var(--success); } .hs.wrong { color: var(--danger); } .hs.error { color: var(--warning); }
+.hist-empty { padding: 8px; font-size: .84rem; color: var(--faint); }
+
+@media (max-width: 720px) {
+  .ed-hl { font-size: 16px; } /* must match the textarea, which uses 16px so iOS doesn't zoom */
+  .actions #histBtn { padding: 10px; }
+}
