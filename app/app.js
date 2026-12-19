@@ -571,16 +571,54 @@
     return { intro: parts[0].join(""), sections: parts.slice(1).map((p) => p.join("")) };
   }
 
+  // "On this page": jumps to a section and marks the one being read. A side column on wide windows,
+  // a collapsed box above the lesson on narrow ones. (Plain #anchors would clash with the router.)
+  const tocWide = matchMedia("(min-width: 1180px)");
+  function wireToc() {
+    const toc = $(".toc"), links = [...toc.querySelectorAll("button")], cards = [...view.querySelectorAll(".lesson > .card")];
+    let picked = -1; // a clicked section stays marked until the reader scrolls, even if it can't reach the top
+    const mark = () => {
+      let i = picked;
+      if (i < 0) {
+        const atEnd = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+        i = atEnd ? cards.length - 1 : Math.max(0, cards.findLastIndex((c) => c.getBoundingClientRect().top < 140));
+      }
+      links.forEach((b, k) => {
+        if (b.classList.toggle("on", k === i)) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      });
+    };
+    const fit = () => { toc.open = tocWide.matches; };
+    const events = new AbortController();
+    const on = (target, type, fn) => target.addEventListener(type, () => (toc.isConnected ? fn() : events.abort()), { signal: events.signal, passive: true });
+    on(window, "scroll", mark);
+    for (const type of ["wheel", "touchmove", "keydown"]) on(window, type, () => { picked = -1; });
+    on(tocWide, "change", fit);
+    links.forEach((b, i) => (b.onclick = () => {
+      picked = i;
+      if (!tocWide.matches) toc.open = false;
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      cards[i].scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+      cards[i].focus({ preventScroll: true });
+      mark();
+    }));
+    fit();
+    mark();
+  }
+
   function renderLesson(w) {
     const { intro, sections } = lessonSections(w.lesson);
+    const heading = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.querySelector("h2").textContent; };
     setActiveNav("map");
-    view.innerHTML = `<div class="world-layout"><aside class="sidebar">${sidebarHTML(w, "lesson")}</aside>
-      <div class="lesson"><div class="card lesson-intro"><div class="eyebrow">World ${w.id} · Lesson</div>
+    view.innerHTML = `<div class="world-layout with-toc"><aside class="sidebar">${sidebarHTML(w, "lesson")}</aside>
+      <details class="toc"><summary>${I("list-ordered")}On this page${I("chevron-right")}</summary>
+        <nav aria-label="Lesson sections">${["Introduction", ...sections.map(heading)].map((t) => `<button>${esc(t)}</button>`).join("")}</nav></details>
+      <div class="lesson"><div class="card lesson-intro" tabindex="-1"><div class="eyebrow">World ${w.id} · Lesson</div>
       <h1><span class="tile">${I(w.icon, "lg")}</span>${esc(w.title)}</h1>${intro}</div>
-      ${sections.map((s) => `<section class="card lesson-section">${s}</section>`).join("")}
+      ${sections.map((s) => `<section class="card lesson-section" tabindex="-1">${s}</section>`).join("")}
       ${w.challenges[0] ? `<div class="actions"><button class="primary" id="startBtn">Start the challenges${I("arrow-right")}</button></div>` : ""}
       </div></div>`;
     wireSidebar();
+    wireToc();
     activeDs = dsOfWorld(w);
     enhanceCode(view, activeDs);
     const sb = $("#startBtn");
