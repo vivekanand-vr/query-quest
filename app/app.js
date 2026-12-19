@@ -84,11 +84,9 @@
   const xpNow = () => [state.solved, state.daily.done].reduce((t, o) => t + Object.values(o).reduce((s, v) => s + (v.xp || 0), 0), 0);
   const solvedIn = (w) => w.challenges.filter((c) => state.solved[c.id]).length;
   // A world opens when 60% of the world before it (or the one named in its `after` field) is solved.
-  function isUnlocked(w) {
-    if (state.unlockAll) return true;
-    const prev = w.after !== undefined ? WORLDS.find((x) => x.id === w.after) : WORLDS[WORLDS.indexOf(w) - 1];
-    return !prev || solvedIn(prev) >= Math.ceil(prev.challenges.length * UNLOCK_RATIO);
-  }
+  const prevWorld = (w) => (w.after !== undefined ? WORLDS.find((x) => x.id === w.after) : WORLDS[WORLDS.indexOf(w) - 1]);
+  const leftToUnlock = (w) => { const p = prevWorld(w); return p ? Math.max(0, Math.ceil(p.challenges.length * UNLOCK_RATIO) - solvedIn(p)) : 0; };
+  const isUnlocked = (w) => state.unlockAll || leftToUnlock(w) === 0;
   function nextWorld(w) {
     const n = WORLDS[WORLDS.indexOf(w) + 1];
     return n && n.after === undefined ? n : WORLDS.find((x) => x.after === w.id) || null;
@@ -459,39 +457,28 @@
   };
 
   // ------------------------------------------------------------------ views
+  const mapWorlds = () => WORLDS.filter((w) => dsOfWorld(w) === "shop" || DS.music);
+  // "You are here": the world of the latest solve, or the first open one with something left to do.
+  function currentWorld() {
+    const open = mapWorlds().filter((w) => isUnlocked(w) && solvedIn(w) < w.challenges.length);
+    const lastSolve = (w) => Math.max(0, ...w.challenges.map((c) => (state.solved[c.id] && state.solved[c.id].at) || 0));
+    return open.reduce((best, w) => (lastSolve(w) > lastSolve(best) ? w : best), open[0]);
+  }
+
   function renderMap() {
     setActiveNav("map");
     const solvedTotal = Object.keys(state.solved).length;
     const due = dueList().length;
-    let h = `<div class="hero"><div><div class="eyebrow">ShopVerse · Data team</div><h1>Learn SQL by playing</h1>
-      <p>You're the new data analyst at ShopVerse, an online store. Each world teaches a group of SQL keywords through a short lesson and real business questions.
-      Solve ${Math.round(UNLOCK_RATIO * 100)}% of a world to unlock the next.</p></div>
+    let h = `<div class="hero"><div><div class="eyebrow">An SQL adventure in ${mapWorlds().length} worlds</div><h1>Uncharted data ahead. <em>Bring a query.</em></h1>
+      <p>ShopVerse is afloat on a sea of orders, customers and clicks, and you're its new data analyst. Set out from your first <code>SELECT</code>,
+      answer real business questions on every island, and work your way to the Boss Volcano. Solve ${Math.round(UNLOCK_RATIO * 100)}% of a world to open the route to the next.</p></div>
       <div class="summary"><div><b>${solvedTotal}<span style="font-size:.9rem;color:var(--faint)">/${allChallenges.length}</span></b><span>challenges</span></div>
       <div><b>${xpNow()}</b><span>XP earned</span></div><div><b>${streak()}</b><span>day streak</span></div>
       <div class="${due ? "due-stat" : ""}" ${due ? `role="button" tabindex="0" id="dueStat" title="Start reviewing"` : ""}><b>${due}</b><span>due for review</span></div></div></div>
       <div class="daily-banner" id="dailyBanner" role="button" tabindex="0">${I("calendar-days")}<div><b>Daily challenge</b>
         <span>${state.daily.done[today()] ? "Done for today. Come back tomorrow." : esc(dailyToday().title)}</span></div><span class="streak-note">${I("flame")}${dailyStreak()}</span>${I("chevron-right")}</div>
       `;
-    const groups = [{ title: null, worlds: WORLDS.filter((w) => dsOfWorld(w) === "shop") }];
-    const musicWorlds = WORLDS.filter((w) => dsOfWorld(w) === "music");
-    if (DS.music && musicWorlds.length) groups.push({ title: "Second dataset: StreamBeat", note: `A music-streaming service with new tables, so you practise on data you haven't memorised. It opens when you've solved 60% of World ${musicWorlds[0].after ?? 0}.`, worlds: musicWorlds });
-    for (const g of groups) {
-      if (!g.worlds.length) continue;
-      if (g.title) h += `<h2 class="section-title">${I("music")}${esc(g.title)}</h2><p class="muted section-note">${esc(g.note)}</p>`;
-      h += `<div class="worlds">`;
-      for (const w of g.worlds) {
-      const n = solvedIn(w), t = w.challenges.length, un = isUnlocked(w), done = n === t && t > 0;
-      const stateHTML = !un ? `<span class="state">${I("lock")}Locked</span>` : done ? `<span class="state done">${I("circle-check")}Complete</span>` : "";
-      h += `<div class="world-card ${un ? "" : "locked"} ${done ? "done" : ""}" data-world="${w.id}" tabindex="0" role="button" aria-label="World ${w.id}: ${esc(w.title)}">
-        <div class="card-top"><span class="tile">${I(un ? w.icon : "lock", "lg")}</span>${stateHTML}</div>
-        <div><div class="eyebrow">World ${String(w.id).padStart(2, "0")}</div><h3>${esc(w.title)}</h3></div>
-        <p class="tag">${esc(w.tagline)}</p>
-        <div class="chips">${(w.keywords || []).slice(0, 8).map((k) => `<span>${esc(k)}</span>`).join("")}</div>
-        <div class="progress"><div style="width:${t ? (n / t) * 100 : 0}%"></div></div>
-        <div class="meta"><span>${n} / ${t} solved</span><span>${w.challenges.reduce((s, c) => s + XP[c.difficulty], 0)} XP</span></div></div>`;
-      }
-      h += `</div>`;
-    }
+    h += `<div class="qmap" id="questMap" role="group" aria-label="World map"></div>`;
     h += `<div class="settings">
       <label class="switch"><input type="checkbox" id="unlockAll" ${state.unlockAll ? "checked" : ""}> Unlock all worlds</label>
       <label class="switch"><input type="checkbox" id="optSound" ${state.settings.sound ? "checked" : ""}> Sound</label>
@@ -502,14 +489,20 @@
       <button class="ghost" id="importBtn">${I("upload")}Import</button>
       <button class="ghost" id="resetBtn">${I("trash-2")}Reset</button></div>`;
     view.innerHTML = h;
-    view.querySelectorAll(".world-card").forEach((el) => {
-      const open = () => {
-        const w = WORLDS.find((x) => x.id == el.dataset.world);
-        if (!isUnlocked(w)) return toast("Solve more of the previous world to unlock this one", "lock");
-        location.hash = `#/w/${w.id}`;
+    const here = currentWorld();
+    QuestMap.draw($("#questMap"), mapWorlds().map((w) => {
+      const solved = solvedIn(w), total = w.challenges.length, need = leftToUnlock(w);
+      return {
+        id: w.id, title: w.title, icon: w.icon, tagline: w.tagline, keywords: w.keywords || [], after: w.after, music: dsOfWorld(w) === "music",
+        solved, total, xp: w.challenges.reduce((s, c) => s + XP[c.difficulty], 0), done: total > 0 && solved === total,
+        unlocked: isUnlocked(w), here: w === here, lockNote: need ? `Solve ${need} more in World ${prevWorld(w).id} to unlock` : "",
       };
-      el.addEventListener("click", open);
-      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    }), {
+      onOpen(id) {
+        const w = WORLDS.find((x) => x.id === id);
+        if (!isUnlocked(w)) return toast(`Solve ${leftToUnlock(w)} more in World ${prevWorld(w).id} to unlock this one`, "lock");
+        location.hash = `#/w/${id}`;
+      },
     });
     if (due) {
       $("#dueStat").onclick = practice;
@@ -566,13 +559,27 @@
     $(".side-head", sb).onclick = () => sb.classList.toggle("open");
   }
 
+  // Each <h2> of a lesson starts a new section, shown as its own card.
+  function lessonSections(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    const parts = [[]];
+    for (const n of t.content.childNodes) {
+      if (n.nodeName === "H2") parts.push([]);
+      parts[parts.length - 1].push(n.outerHTML ?? esc(n.textContent));
+    }
+    return { intro: parts[0].join(""), sections: parts.slice(1).map((p) => p.join("")) };
+  }
+
   function renderLesson(w) {
+    const { intro, sections } = lessonSections(w.lesson);
     setActiveNav("map");
     view.innerHTML = `<div class="world-layout"><aside class="sidebar">${sidebarHTML(w, "lesson")}</aside>
-      <section><div class="card lesson"><div class="eyebrow">World ${w.id} · Lesson</div>
-      <h1><span class="tile">${I(w.icon, "lg")}</span>${esc(w.title)}</h1>${w.lesson}
-      <div class="actions" style="margin-top:28px">${w.challenges[0] ? `<button class="primary" id="startBtn">Start the challenges${I("arrow-right")}</button>` : ""}</div>
-      </div></section></div>`;
+      <div class="lesson"><div class="card lesson-intro"><div class="eyebrow">World ${w.id} · Lesson</div>
+      <h1><span class="tile">${I(w.icon, "lg")}</span>${esc(w.title)}</h1>${intro}</div>
+      ${sections.map((s) => `<section class="card lesson-section">${s}</section>`).join("")}
+      ${w.challenges[0] ? `<div class="actions"><button class="primary" id="startBtn">Start the challenges${I("arrow-right")}</button></div>` : ""}
+      </div></div>`;
     wireSidebar();
     activeDs = dsOfWorld(w);
     enhanceCode(view, activeDs);
