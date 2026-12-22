@@ -141,6 +141,7 @@ app/
   checker.js              compares your result with the expected result (and grades query plans)
   explain.js              "Explain my query": splits a SELECT into its steps
   editor.js               highlighting, autocomplete and error positions for the query box
+  map.js                  draws the quest map (islands, trail, world details)
   game.js                 rules for achievements, the daily challenge, speed runs and the mistake journal
   worlds/w00…w12-*.js     lessons + challenges (one file per world)
   data.js, data-music.js  the two datasets, embedded for the browser
